@@ -1,0 +1,14 @@
+const { Pool } = require('pg')
+const { run } = require('./_core')
+const url = process.env.POSTGRES_URL
+let pool
+
+module.exports = async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  if (!url) return res.status(503).json({ error: 'The database is not connected yet.' })
+  pool ||= new Pool({ connectionString: url, max: 3 })
+  let body
+  try { body = req.method === 'POST' ? req.body : req.query } catch { return res.status(400).json({ error: 'That is not valid JSON.' }) }
+  const [status, data] = await run(pool, req.method, req.query.action, body, String(req.headers['x-real-ip'] || ''), url)
+  res.status(status).json(data)
+}

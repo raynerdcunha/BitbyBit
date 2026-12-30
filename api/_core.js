@@ -1,0 +1,66 @@
+const { randomInt, createHmac } = require('crypto')
+const ABC = '23456789abcdefghjkmnpqrstvwxyz'
+const random = () => Array.from({ length: 8 }, () => ABC[randomInt(30)]).join('')
+const ticketText = c => (c.slice(0, 4) + '-' + c.slice(4)).toUpperCase()
+const clean = c => String(c ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+const whole = (v, max) => Number.isInteger(v) && v >= 0 && v <= max
+const fail = (status, error) => Object.assign(new Error(error), { status })
+
+const LIMITS = { report: 10, unsafe: 30, miss: 20 }
+const busy = async (db, who, what) =>
+  (await db.query("select count(*)::int n from hits where who = $1 and what = $2 and at > now() - interval '10 minutes'", [who, what])).rows[0].n >= LIMITS[what]
+const count = (db, who, what) => db.query('insert into hits (who, what) values ($1, $2)', [who, what])
+const guard = async (db, who, what) => { if (await busy(db, who, what)) throw fail(429, 'Too many tries. Wait ten minutes.') }
+
+async function go(db, who, { code }) {
+  await guard(db, who, 'miss')
+  const c = clean(code), r = c.length === 8 && (await db.query('select stop, platform, issue from links where code = $1', [c])).rows[0]
+  if (!r) { await count(db, who, 'miss'); throw fail(404, 'No stop has that code.') }
+  return r
+}
+
+async function ticket(db, who, { code }) {
+  await guard(db, who, 'miss')
+  const c = clean(code), r = c.length === 8 && (await db.query('select stop, platform, issue, riders, status, r.created_at, seen_at, crew_at, fixed_at from tickets t join reports r on r.id = t.report_id where t.code = $1', [c])).rows[0]
+  if (!r) { await count(db, who, 'miss'); throw fail(404, 'No report has that code.') }
+  return r
+}
+
+async function report(db, who, { stop, platform = 0, issue, answer }) {
+  if (typeof stop !== 'string' || stop.length > 80 || !whole(platform, 1) || !whole(issue, 6) || !whole(answer, 2)) throw fail(400, 'That report is not complete.')
+  const unsafe = issue === 4, what = unsafe ? 'unsafe' : 'report'
+  await guard(db, who, what)
+  const link = (await db.query(unsafe
+    ? 'select null code from links where stop = $1 and platform = $2 limit 1'
+    : 'select code from links where stop = $1 and platform = $2 and issue = $3', unsafe ? [stop, platform] : [stop, platform, issue])).rows[0]
+  if (!link) throw fail(400, 'That stop or problem does not exist.')
+  await count(db, who, what)
+  const code = random()
+  const r = (await db.query(`with r as (
+      insert into reports (stop, platform, issue, answer) values ($1, $2, $3, $4)
+      on conflict (stop, platform, issue) where status < 3 and issue <> 4
+      do update set riders = reports.riders + 1, answer = greatest(reports.answer, excluded.answer)
+      returning id, riders, status
+    ), t as (insert into tickets (code, report_id) select $5, id from r)
+    select riders, status from r`, [stop, platform, issue, answer, code])).rows[0]
+  return { ticket: ticketText(code), share: link.code, riders: r.riders, status: r.status }
+}
+
+const open = async db => (await db.query('select stop, platform, issue, answer, riders, status from reports where status < 3 and issue <> 4 order by id')).rows
+
+const ACTIONS = { go: ['GET', go], ticket: ['GET', ticket], report: ['POST', report], open: ['GET', open] }
+
+async function run(db, method, action, input, ip, secret) {
+  const a = Object.hasOwn(ACTIONS, action) && ACTIONS[action]
+  if (!a) return [404, { error: 'Not found.' }]
+  if (a[0] !== method) return [405, { error: 'Wrong method.' }]
+  try {
+    const who = createHmac('sha256', secret).update(ip).digest('base64url').slice(0, 22)
+    return [200, await a[1](db, who, input && typeof input === 'object' ? input : {})]
+  } catch (e) {
+    if (e.status) return [e.status, { error: e.message }]
+    console.error(action, e.code || e.message)
+    return [500, { error: 'Something went wrong. Try again.' }]
+  }
+}
+module.exports = { run, random }
