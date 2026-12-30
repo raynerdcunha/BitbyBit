@@ -9,6 +9,10 @@ module.exports = async (req, res) => {
   pool ||= new Pool({ ...connect(url), max: 3, connectionTimeoutMillis: 6000 })
   let body
   try { body = req.method === 'POST' ? req.body : req.query } catch { return res.status(400).json({ error: 'That is not valid JSON.' }) }
-  const [status, data] = await run(pool, req.method, req.query.action, body, String(req.headers['x-real-ip'] || ''), url)
+  let near = ''
+  try { near = decodeURIComponent(req.headers['x-vercel-ip-city'] || '') } catch {}
+  const from = { ip: String(req.headers['x-real-ip'] || ''), near, token: req.cookies.staff }
+  const [status, data, cookie] = await run(pool, req.method, req.query.action, body, from, url)
+  if (cookie) res.setHeader('Set-Cookie', cookie)
   res.status(status).json(data)
 }

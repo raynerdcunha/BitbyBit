@@ -1,6 +1,6 @@
 # LRT Reporter
 
-A demo for reporting access and safety problems at Edmonton and Calgary LRT stops. Pick a stop, tap the problem, answer one question.
+A student project for reporting access and safety problems at Edmonton and Calgary LRT stops. Pick a stop, tap the problem, answer one question.
 
 - **Site:** https://lrt-reporter.vercel.app
 - **Guided demo:** https://lrt-reporter.vercel.app/demo.html
@@ -16,13 +16,19 @@ A demo for reporting access and safety problems at Edmonton and Calgary LRT stop
 | `api/` | The server: looks up codes, takes reports, limits guessing |
 | `db/` | Tables, setup and tests: `npm test` |
 
-## What works and what doesn't yet
+## Main site and demo
 
-Real, stored in the database: reports, joining and undoing them, checking a report by its code, and every QR and share link. All codes are random letters and numbers made by the server, so only the database knows what they open.
+The main site is real. Riders report, join, undo, share and look up problems without an account. Inspectors (one city each) and the admin sign in with a username, see new reports, mark them seen, sent or fixed, and make QR posters. The admin also adds inspectors, gives out new passwords, reads the logs and blocks networks.
 
-Still a demo: staff sign-in, marking reports as seen or fixed, inspectors, logs, blocking, and photos or contact details. These stay in one browser tab. "I feel unsafe" reports are saved but nobody is told, so the page says to call 911.
+`demo.html` and the Claude artifact play the same page with sample people and reports. They never touch the database.
 
-`demo.html` and the Claude artifact use sample data and never touch the database.
+Nobody watches the site all the time, so "I feel unsafe" always says to call 911. It goes to the top of the staff list, but it sends no text or email.
+
+## Privacy
+
+- IP addresses are never stored, only a scrambled code and a rough city.
+- Notes, photos and contact details are only shown to signed-in staff, and removed 30 days after the fix.
+- All link and report codes are random; only the database knows what they open.
 
 ## Database
 
@@ -30,4 +36,8 @@ Supabase, connected through Vercel, which sets `POSTGRES_URL`. Every deploy runs
 
 To run the site on your computer with a throwaway database: `npm install`, then `npm run dev`.
 
-Never commit database addresses or keys. Staff sign-in must be real before staff can change anything on the server.
+## Staff accounts
+
+The first accounts come from the `STAFF_SETUP` setting on Vercel, which holds scrambled passwords only. After that the admin adds people on the site. If the admin forgets their password, set `pass` for `admin` in the `staff` table to a new value made with `hash()` from `api/_staff.js`, and `must_change` to true.
+
+Never commit passwords, database addresses or keys.

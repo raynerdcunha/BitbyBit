@@ -43,3 +43,40 @@ alter table links enable row level security;
 alter table reports enable row level security;
 alter table tickets enable row level security;
 alter table hits enable row level security;
+
+-- Staff, and what they do.
+create table if not exists staff (
+  username text primary key,
+  name text not null,
+  role smallint not null check (role in (1, 2)),
+  city smallint check (city in (0, 1)),
+  pass text not null,
+  active boolean not null default true,
+  must_change boolean not null default true,
+  created_at timestamptz not null default now(),
+  check (role = 2 or city is not null)
+);
+create table if not exists sessions (
+  token text primary key,
+  username text not null references staff (username) on delete cascade,
+  expires_at timestamptz not null
+);
+create table if not exists log (
+  id bigint generated always as identity primary key,
+  kind text not null,
+  name text not null,
+  what text not null,
+  who text not null,
+  near text,
+  at timestamptz not null default now()
+);
+create table if not exists blocks (
+  who text primary key,
+  at timestamptz not null default now()
+);
+alter table tickets add column if not exists who text, add column if not exists near text, add column if not exists note text,
+  add column if not exists name text, add column if not exists phone text, add column if not exists email text, add column if not exists photo text;
+alter table staff enable row level security;
+alter table sessions enable row level security;
+alter table log enable row level security;
+alter table blocks enable row level security;
