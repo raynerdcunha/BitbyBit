@@ -25,20 +25,20 @@ const tap=async(s,ms=3000)=>{(await point(typeof s==='string'?()=>pg().querySele
 const me_=()=>D().querySelector('#me')
 const signIn=async mail=>{await tap(me_,1000);await tap(`[data-fill="${mail}"]`,600);await tap('form .go',3000)}
 const signOut=async()=>{await tap(me_,1000);await tap('[data-out]',2800)}
-const link=async h=>{f.contentWindow.location.hash=h;await w(3800)}
+const scan=async i=>{f.contentWindow.__t.visit({s:'0Corona',p:0,i});await w(3800)}
 try{
-sessionStorage.clear();await new Promise(r=>{f.onload=r;f.src='index.html?d='+Date.now()})
+sessionStorage.removeItem('lrt-tiny-cities');await new Promise(r=>{f.onload=r;f.src='index.html?d='+Date.now()})
 await say('Welcome','One site for riders, inspectors and the admin. Sign-in decides what you see.',2500)
 while(D().querySelector('#app').classList.contains('op'))await w(200)
 await w(1500)
 await say('Rider','Sam signs in. Riders can also report without an account.');await signIn('sam@mail.example')
-await say('Rider','Sam scans the QR poster at Corona. It opens right on that stop.',1500);await link('#d7a8qnrw')
+await say('Rider','Sam scans the QR poster at Corona. It opens right on that stop.',1500);await scan(null)
 await say('Rider','The elevator is broken, so Sam taps it.',1800);await tap('[data-i="2"]')
 await say('Rider','One question, one tap, and it’s sent.',1500);await tap('[data-a="2"]',3500)
 await say('Rider','New: Sam can share the problem.',1500);await tap('[data-sh]',1500)
-await say('Rider','A friend can scan this code, or Sam can send the link. The code in it says nothing about Sam or the stop.',4500);const shared='#'+D().querySelector('dialog .bl').textContent.split('/').pop()
+await say('Rider','A friend can scan this code, or Sam can send the link. On the real site every link is random letters and numbers, so it says nothing about Sam or the stop.',4500)
 await tap(()=>D().querySelector('dialog [data-bx]'),1000);await signOut()
-await say('Friend','A friend opens Sam’s link. No account needed.',1500);await link(shared)
+await say('Friend','A friend opens Sam’s link. No account needed.',1500);await scan(2)
 await say('Friend','It opens on the same problem. Their answer joins Sam’s report.',3000);await tap('[data-a="1"]',3500)
 await say('Friend','Now two riders have reported it.',3000)
 await say('Inspector','Dana signs in and only sees Edmonton.',1500);await signIn('dana@transit.example');await w(1500)

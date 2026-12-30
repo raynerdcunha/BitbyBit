@@ -1,0 +1,20 @@
+// The whole site on this computer with a throwaway database: node db/dev.js
+const http = require('http'), fs = require('fs'), path = require('path')
+const { run } = require('../api/_core'), setup = require('./setup')
+;(async () => {
+  const { PGlite } = await import('@electric-sql/pglite'), pg = new PGlite()
+  const db = { query: (q, p) => p || !q.includes(';') ? pg.query(q, p) : pg.exec(q) }
+  await setup(db)
+  http.createServer(async (req, res) => {
+    const u = new URL(req.url, 'http://localhost'), api = u.pathname.match(/^\/api\/(\w+)$/)
+    if (api) {
+      let body = ''
+      for await (const c of req) body += c
+      const [status, data] = await run(db, req.method, api[1], req.method === 'POST' ? JSON.parse(body) : Object.fromEntries(u.searchParams), 'local', 'dev')
+      return res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data))
+    }
+    const file = u.pathname === '/demo.html' ? 'demo.html' : /^\/(index\.html|[2-9a-z]{8})?$/.test(u.pathname) ? 'index.html' : null
+    if (!file) return res.writeHead(404).end('Not found')
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end(fs.readFileSync(path.join(__dirname, '..', file)))
+  }).listen(5188, '127.0.0.1', () => console.log('http://localhost:5188'))
+})()

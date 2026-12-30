@@ -29,6 +29,8 @@ create table if not exists tickets (
 );
 
 -- who is a scrambled network address, never the address itself.
+alter table tickets add column if not exists answer smallint;
+
 create table if not exists hits (
   who text not null,
   what text not null,

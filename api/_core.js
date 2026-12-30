@@ -21,7 +21,7 @@ async function go(db, who, { code }) {
 
 async function ticket(db, who, { code }) {
   await guard(db, who, 'miss')
-  const c = clean(code), r = c.length === 8 && (await db.query('select stop, platform, issue, riders, status, r.created_at, seen_at, crew_at, fixed_at from tickets t join reports r on r.id = t.report_id where t.code = $1', [c])).rows[0]
+  const c = clean(code), r = c.length === 8 && (await db.query('select r.stop, r.platform, r.issue, r.answer, riders, status, t.created_at, seen_at, crew_at, fixed_at, l.code share from tickets t join reports r on r.id = t.report_id left join links l on (l.stop, l.platform, l.issue) = (r.stop, r.platform, r.issue) where t.code = $1', [c])).rows[0]
   if (!r) { await count(db, who, 'miss'); throw fail(404, 'No report has that code.') }
   return r
 }
@@ -41,14 +41,32 @@ async function report(db, who, { stop, platform = 0, issue, answer }) {
       on conflict (stop, platform, issue) where status < 3 and issue <> 4
       do update set riders = reports.riders + 1, answer = greatest(reports.answer, excluded.answer)
       returning id, riders, status
-    ), t as (insert into tickets (code, report_id) select $5, id from r)
+    ), t as (insert into tickets (code, report_id, answer) select $5, id, $4 from r)
     select riders, status from r`, [stop, platform, issue, answer, code])).rows[0]
   return { ticket: ticketText(code), share: link.code, riders: r.riders, status: r.status }
 }
 
+// Takes one rider's report back. Once staff have opened it, the last rider can't make it disappear.
+async function undo(db, who, { code }) {
+  await guard(db, who, 'miss')
+  const { rows } = await db.query(`with t as (
+      delete from tickets t using reports r where t.code = $1 and r.id = t.report_id and (r.status = 0 or r.riders > 1) and r.status < 3 returning r.id
+    ), gone as (
+      delete from reports where id in (select id from t) and riders = 1
+    ), less as (
+      update reports r set riders = riders - 1, answer = coalesce((select max(answer) from tickets where report_id = r.id and code <> $1), answer)
+      where id in (select id from t) and riders > 1
+    ) select id from t`, [clean(code)])
+  if (!rows.length) { await count(db, who, 'miss'); throw fail(404, 'That report can’t be undone any more.') }
+  return { ok: true }
+}
+
+// The codes on the posters. They only open a stop's page, which anyone can do from the map.
+const stops = async db => Object.fromEntries((await db.query('select stop, code from links where issue is null')).rows.map(r => [r.stop, r.code]))
+
 const open = async db => (await db.query('select stop, platform, issue, answer, riders, status from reports where status < 3 and issue <> 4 order by id')).rows
 
-const ACTIONS = { go: ['GET', go], ticket: ['GET', ticket], report: ['POST', report], open: ['GET', open] }
+const ACTIONS = { go: ['GET', go], ticket: ['POST', ticket], report: ['POST', report], undo: ['POST', undo], open: ['GET', open], stops: ['GET', stops] }
 
 async function run(db, method, action, input, ip, secret) {
   const a = Object.hasOwn(ACTIONS, action) && ACTIONS[action]

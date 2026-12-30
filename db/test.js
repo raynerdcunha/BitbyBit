@@ -32,9 +32,30 @@ test('riders join one report and each get their own ticket', async () => {
   assert.notEqual(a.ticket, b.ticket)
   assert.match(a.ticket, /^[2-9A-Z]{4}-[2-9A-Z]{4}$/)
   assert.equal((await call('GET', 'go', { code: a.share }))[1].issue, 2)
-  const [, t] = await call('GET', 'ticket', { code: a.ticket.toLowerCase() })
-  assert.equal(t.riders, 2)
+  const [, t] = await call('POST', 'ticket', { code: a.ticket.toLowerCase() })
+  assert.deepEqual([t.riders, t.answer, t.share], [2, 2, a.share])
   assert(!('id' in t))
+})
+
+test('undo takes back one rider, then the report', async () => {
+  const ice = { stop: '0Stadium', platform: 0, issue: 0, answer: 0 }, code = async (x, ip) => (await call('POST', 'report', x, ip))[1].ticket
+  const a = await code(ice, '8.8.8.1'), b = await code({ ...ice, answer: 2 }, '8.8.8.2')
+  const now = async () => (await call('GET', 'open', {}))[1].filter(r => r.stop === '0Stadium').map(r => [r.riders, r.answer])
+  assert.deepEqual(await now(), [[2, 2]])
+  assert.equal((await call('POST', 'undo', { code: b }))[0], 200)
+  assert.deepEqual(await now(), [[1, 0]])
+  assert.equal((await call('POST', 'undo', { code: b }))[0], 404)
+  await db.query("update reports set status = 1 where stop = '0Stadium' and issue = 0", [])
+  assert.equal((await call('POST', 'undo', { code: a }))[0], 404)
+  await db.query("update reports set status = 0 where stop = '0Stadium' and issue = 0", [])
+  assert.equal((await call('POST', 'undo', { code: a }))[0], 200)
+  assert.deepEqual(await now(), [])
+})
+
+test('poster codes open their stop', async () => {
+  const all = (await call('GET', 'stops', {}))[1]
+  assert.equal((await call('GET', 'go', { code: all['0Corona'] }))[1].stop, '0Corona')
+  assert.equal(Object.keys(all).length, places.filter(p => p[2] === null).length)
 })
 
 test('a fixed problem can be reported again as a new one', async () => {
@@ -60,7 +81,7 @@ test('bad input is refused', async () => {
 
 test('guessing codes and spamming get stopped, but not for others', async () => {
   let last
-  for (let i = 0; i < 21; i++) last = (await call('GET', 'ticket', { code: 'aaaaaaa' + i % 10 }, '5.5.5.5'))[0]
+  for (let i = 0; i < 21; i++) last = (await call('POST', 'ticket', { code: 'aaaaaaa' + i % 10 }, '5.5.5.5'))[0]
   assert.equal(last, 429)
   assert.equal((await call('GET', 'go', { code: 'aaaaaaaa' }, '6.6.6.6'))[0], 404)
   for (let i = 0; i < 11; i++) last = (await call('POST', 'report', elevator, '7.7.7.7'))[0]
