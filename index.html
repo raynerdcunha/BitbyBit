@@ -34,7 +34,7 @@ button:active{scale:.96}button:disabled{opacity:.4;cursor:default}
 #panel{position:absolute;left:16px;top:76px;bottom:16px;width:372px;background:var(--card);border-radius:28px;overflow:hidden}
 .pg{position:absolute;inset:0;padding:22px 22px 18px;display:flex;flex-direction:column;overflow:auto}
 h2,.two button{overflow-wrap:anywhere}@media(max-height:559px){body{overflow-y:auto}}
-#say{position:absolute;left:50%;top:84px;translate:-50% -12px;opacity:0;pointer-events:none;background:var(--ink);color:#fffaf2;border-radius:22px;padding:10px 20px;font-weight:700;white-space:nowrap;transition:opacity .25s,translate .3s cubic-bezier(.3,1.4,.5,1);z-index:60}#say.on{opacity:1;translate:-50% 0}
+#say{position:absolute;left:50%;top:84px;translate:-50% -12px;opacity:0;pointer-events:none;background:var(--ink);color:#fffaf2;border-radius:22px;padding:10px 20px;font-weight:700;width:max-content;max-width:92%;text-align:center;transition:opacity .25s,translate .3s cubic-bezier(.3,1.4,.5,1);z-index:60}#say.on{opacity:1;translate:-50% 0}
 h2{margin:0;font-size:34px;line-height:1.02;font-weight:800;text-wrap:balance}
 #panel p{margin:8px 0 0;color:var(--mute)}
 #q{flex:none;width:100%;height:48px;border-radius:16px;border:2.5px solid var(--ink);background:#fff;padding:0 16px;margin-top:14px}
