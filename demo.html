@@ -1,16 +1,19 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LRT Reporter demo</title>
 <style>
-body{margin:0;height:100vh;display:flex;flex-direction:column;background:#3a2440;color:#fffaf2;font:600 19px/1.35 system-ui,sans-serif}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#3a2440;color:#fffaf2;font:600 19px/1.35 system-ui,sans-serif}
 header{display:flex;align-items:center;gap:20px;min-height:76px;padding:0 20px}
 #who{padding:7px 15px;border-radius:99px;color:#3a2440;background:#ffc629;white-space:nowrap}
 #cap{flex:1;margin:0}
 button{min-height:48px;padding:0 24px;border:0;border-radius:14px;color:#3a2440;background:#fffaf2;font:inherit;cursor:pointer}
 button:focus-visible{outline:3px solid #fffaf2;outline-offset:3px}
 #go{background:#ffc629}
-iframe{flex:1;width:100%;border:0}
+iframe{flex:1;width:100%;min-height:0;border:0}
+a{color:#ffc629;white-space:nowrap}
+@media(max-width:700px){header{flex-wrap:wrap;gap:8px 10px;padding:10px 12px;font-size:16px}#who{margin-right:auto;padding:5px 12px}#cap{order:9;flex:1 0 100%;min-height:4.05em}button{min-height:44px;padding:0 14px}}
+@media(max-height:499px){header{min-height:56px;font-size:15px;gap:12px}button{min-height:44px;padding:0 14px}}
 </style></head><body>
-<header><span id="who">Demo</span><p id="cap" aria-live="polite">Press Start when you’re ready. It takes about three minutes.</p><button id="pause" hidden>Pause</button><button id="go">Start</button></header>
+<header><span id="who">Demo</span><p id="cap" aria-live="polite">Press Start when you’re ready. It takes about three minutes.</p><button id="pause" hidden>Pause</button><button id="go">Start</button><a href="/">Main site</a></header>
 <iframe id="f" title="LRT Reporter"></iframe>
 <script>
 const $=s=>document.querySelector(s),f=$('#f');let run=0,paused=false
@@ -31,12 +34,12 @@ sessionStorage.removeItem('lrt-tiny-cities');await new Promise(r=>{f.onload=r;f.
 await say('Welcome','One site for riders, inspectors and the admin. Sign-in decides what you see.',2500)
 while(D().querySelector('#app').classList.contains('op'))await w(200)
 await w(1500)
-await say('Rider','Sam signs in. Riders can also report without an account.');await signIn('sam@mail.example')
+await say('Rider','Sam signs in for this demo. On the real site, riders never need an account.');await signIn('sam@mail.example')
 await say('Rider','Sam scans the QR poster at Corona. It opens right on that stop.',1500);await scan(null)
 await say('Rider','The elevator is broken, so Sam taps it.',1800);await tap('[data-i="2"]')
 await say('Rider','One question, one tap, and it’s sent.',1500);await tap('[data-a="2"]',3500)
 await say('Rider','Sam can share the problem.',1500);await tap('[data-sh]',1500)
-await say('Rider','A friend can scan this code, or Sam can send the link. On the real site every link is random letters and numbers, so it says nothing about Sam or the stop.',4500)
+await say('Rider','A friend can scan this code, or Sam can send the link. Real links are random, so they say nothing about Sam or the stop.',4500)
 await tap(()=>D().querySelector('dialog [data-bx]'),1000);await signOut()
 await say('Friend','A friend opens Sam’s link. No account needed.',1500);await scan(2)
 await say('Friend','It opens on the same problem. Their answer joins Sam’s report.',3000);await tap('[data-a="1"]',3500)
