@@ -26,7 +26,7 @@ const find=async get=>{for(let i=0;i<50;i++){const e=get();if(e)return e;await w
 const point=async get=>{const e=await find(get);e.scrollIntoView({block:'nearest'});await w(300);const r=e.getBoundingClientRect(),o=D().createElement('div');o.style.cssText=`position:fixed;z-index:99;pointer-events:none;box-sizing:border-box;left:${r.left-7}px;top:${r.top-7}px;width:${r.width+14}px;height:${r.height+14}px;border:5px solid #d0021b;border-radius:18px`;(D().querySelector('dialog[open]')||D().body).append(o);try{await w(1300)}finally{o.remove()}return e}
 const tap=async(s,ms=3000)=>{(await point(typeof s==='string'?()=>pg().querySelector(s):s)).click();await w(ms)}
 const me_=()=>D().querySelector('#me')
-const signIn=async mail=>{await tap(me_,1000);await tap(`[data-fill="${mail}"]`,600);await tap('form .go',3000)}
+const signIn=async mail=>{await tap(me_,1000);await tap(`[data-au="${/@/.test(mail)?'in':'mail'}"]`,900);await tap(`[data-fill="${mail}"]`,600);await tap('form .go',3000)}
 const signOut=async()=>{await tap(me_,1000);await tap('[data-out]',2800)}
 const scan=async i=>{f.contentWindow.__t.visit({s:'0Corona',p:0,i});await w(3800)}
 try{
@@ -34,7 +34,7 @@ sessionStorage.removeItem('lrt-tiny-cities');await new Promise(r=>{f.onload=r;f.
 await say('Welcome','One site for riders, inspectors and the admin. Sign-in decides what you see.',2500)
 while(D().querySelector('#app').classList.contains('op'))await w(200)
 await w(1500)
-await say('Rider','Sam signs in for this demo. On the real site, riders never need an account.');await signIn('sam@mail.example')
+await say('Rider','Sam has an account, so reports stay in one place. Riders never need one.');await signIn('sam@mail.example')
 await say('Rider','Sam scans the QR poster at Corona. It opens right on that stop.',1500);await scan(null)
 await say('Rider','The elevator is broken, so Sam taps it.',1800);await tap('[data-i="2"]')
 await say('Rider','One question, one tap, and it’s sent.',1500);await tap('[data-a="2"]',3500)
@@ -44,14 +44,14 @@ await tap(()=>D().querySelector('dialog [data-bx]'),1000);await signOut()
 await say('Friend','A friend opens Sam’s link. No account needed.',1500);await scan(2)
 await say('Friend','It opens on the same problem. Their answer joins Sam’s report.',3000);await tap('[data-a="1"]',3500)
 await say('Friend','Now two riders have reported it.',3000)
-await say('Inspector','Dana signs in and only sees Edmonton.',1500);await signIn('dana@transit.example');await w(1500)
+await say('Inspector','Dana signs in and only sees Edmonton.',1500);await signIn('dana');await w(1500)
 await tap(()=>[...pg().querySelectorAll('.rr')].find(b=>/Broken elevator/.test(b.textContent)&&/Corona/.test(b.textContent)))
-await say('Inspector','Dana marks it as seen, then sends a crew.',1200);await tap('[data-up]',1500);await tap('[data-up]',3500)
+await say('Inspector','Nobody has it yet. Dana takes it, so everyone can see who has it, then sends a crew.',2500);await tap('[data-take]',2000);await tap('[data-up]',3500)
 await say('Inspector','Inspectors have the QR codes too, for their own city.',1200)
-await tap(()=>[...pg().querySelectorAll('button')].find(b=>/Back to all/.test(b.textContent)),1500);await tap('[data-tab="4"]',3500)
+await tap(()=>[...pg().querySelectorAll('button')].find(b=>/Back to all/.test(b.textContent)),1500);await tap('[data-tab="3"]',3500)
 await tap('.two [data-big]',3500);await tap(()=>D().querySelector('dialog [data-bx]'),1000);await signOut()
-await say('Admin','Alex runs both cities, and also gets inspectors, logs and blocking.',1500);await signIn('alex@transit.example')
-await tap('[data-tab="1"]',2800);await tap('[data-tab="2"]',2800);await tap('[data-tab="4"]',2800);await signOut()
+await say('Admin','Alex runs both cities, can assign reports, and also gets people and the activity log.',1500);await signIn('alex')
+await tap('[data-tab="1"]',2800);await tap('[data-tab="2"]',2800);await tap('[data-tab="3"]',2800);await signOut()
 await say('Rider','Sam comes back to check on the report.',1200);await signIn('sam@mail.example');await tap(me_,1500);await tap('[data-mine]',3500)
 await say('Done','A crew is on the way, and Sam can see it. That’s the whole story.',0);$('#pause').hidden=true
 }catch(e){if(e!=='stopped'){$('#who').textContent='Stopped';$('#cap').textContent=e.message+'. Press Start again.';$('#pause').hidden=true}}

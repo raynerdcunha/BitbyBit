@@ -150,4 +150,4 @@ async function run(db, method, action, input, { ip, near, token, rider }, secret
     return [500, { error: 'Something went wrong. Try again.' }]
   }
 }
-module.exports = { run, random }
+module.exports = { run, random, names: Object.keys(ACTIONS) }

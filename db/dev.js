@@ -20,8 +20,8 @@ const { run } = require('../api/_core'), setup = require('./setup'), { hash } = 
       if (cookie) res.setHeader('Set-Cookie', cookie)
       return res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data))
     }
-    const file = u.pathname === '/demo.html' ? 'demo.html' : /^\/(index\.html|[2-9a-z]{8})?$/.test(u.pathname) ? 'index.html' : null
+    const file = /^\/demo\.(html|js)$/.test(u.pathname) ? u.pathname.slice(1) : /^\/(index\.html|[2-9a-z]{8})?$/.test(u.pathname) ? 'index.html' : null
     if (!file) return res.writeHead(404).end('Not found')
-    res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end(fs.readFileSync(path.join(__dirname, '..', file)))
+    res.writeHead(200, { 'Content-Type': file === 'demo.js' ? 'text/javascript' : 'text/html', 'Cache-Control': 'no-store' }).end(fs.readFileSync(path.join(__dirname, '..', file)))
   }).listen(5188, '127.0.0.1', () => console.log('http://localhost:5188'))
 })()

@@ -500,3 +500,26 @@ test('a report has one owner, who alone moves it on', async () => {
   const said = (await lines(admin, { kind: 'adm' })).map(l => `${l.name}: ${l.what}`)
   for (const x of [name + ': Took Ice or snow at Southgate', name + ': Put Ice or snow at Southgate back in the pool', 'Boss: Assigned Blocked path at Southgate to Ann', 'Boss: Took Blocked path at Southgate over from Ann', 'Boss: 3 open reports from Ann went back to the pool']) assert(said.includes(x), x)
 })
+
+test('the demo answers every call the real server answers, in the same shape', async () => {
+  const window = {}
+  new Function('window', require('fs').readFileSync(__dirname + '/../demo.js', 'utf8'))(window)
+  const { DEMO } = window, admin = await boss('41.0.0.1'), rae = await rider('demo@mail.example', '41.0.0.2')
+  assert.deepEqual([...DEMO.actions].sort(), require('../api/_core').names.sort())
+  const keys = o => Object.keys(Array.isArray(o) ? o[0] : o).sort(), same = (a, b, what) => assert.deepEqual(keys(a), keys(b), what)
+  const sent = { stop: '1Zoo', platform: 0, issue: 3, answer: 1 }
+  await DEMO.api('enter', { email: 'sam@mail.example', pass: DEMO.pass })
+  const a = await DEMO.api('report', sent), [, b] = await rae('POST', 'report', sent)
+  same(a, b, 'report')
+  same(await DEMO.api('ticket', { code: a.ticket }), (await call('POST', 'ticket', { code: b.ticket }))[1], 'ticket')
+  same((await DEMO.api('mine')).reports, (await rae('GET', 'mine'))[1].reports, 'mine')
+  same((await DEMO.api('me')).me, (await rae('GET', 'me'))[1].me, 'rider')
+  same(await DEMO.api('open'), (await call('GET', 'open'))[1], 'open')
+  await DEMO.api('leave', {})
+  await assert.rejects(DEMO.api('reports'), { status: 401 })
+  await DEMO.api('login', { user: 'dana', pass: DEMO.pass })
+  await assert.rejects(DEMO.api('people'), { status: 403 })
+  await DEMO.api('login', { user: 'alex', pass: DEMO.pass })
+  for (const [what, method, input, of = x => x] of [['reports', 'GET', {}, x => x.reports], ['reports', 'GET', {}, x => x.me], ['people', 'GET', {}], ['riders', 'POST', { q: '' }, x => x.rows], ['logs', 'GET', { city: 0 }, x => x.rows], ['nets', 'GET', {}]])
+    same(of(await DEMO.api(what, input)), of((await admin(method, what, input))[1]), what)
+})

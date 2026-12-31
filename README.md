@@ -11,10 +11,11 @@ A student project for reporting access and safety problems at Edmonton and Calga
 |---|---|
 | `index.html` | The whole site: page, styles, maps and code. No build step. |
 | `demo.html` | Plays the main story with captions |
+| `demo.js` | Sample people and pretend rules, answering the same calls as the server. Only the demo and the Claude artifact load it |
 | `check.js` | Quick check of the page before each deploy: `node check.js` |
 | `build.js` | Copies only the public pages into `public/` and stops the deploy if anything else is there |
 | `vercel.json` | Security headers and short links for Vercel |
-| `api/` | The server: looks up codes, takes reports, limits guessing |
+| `api/` | The server. `_core.js` takes reports and checks every request, `_staff.js` staff sign-in and handling reports, `_riders.js` rider accounts, `_admin.js` people, log and blocking |
 | `db/` | Tables, setup and tests: `npm test` |
 
 ## Main site and demo
@@ -23,9 +24,9 @@ The main site is real. Riders report, join, undo, share and look up problems wit
 
 A new report waits in a pool for its city. An inspector presses "I'll take it", or the admin assigns it to someone, who then accepts it. After that only that person and the admin can send a crew, mark it fixed or give it back. Staff always see who has a report; riders never do. When an inspector is turned off or moved to the other city, their open reports go back to the pool.
 
- The admin also adds and edits inspectors and riders, gives out new passwords, reads the log and blocks networks. The city switch filters everything that belongs to a city; riders, blocked networks and the admin's own entries belong to both.
+The admin also adds and edits inspectors and riders, gives out new passwords, reads the log and blocks networks. The city switch filters everything that belongs to a city; riders, blocked networks and the admin's own entries belong to both.
 
-`demo.html` and the Claude artifact play the same page with sample people and reports. They never touch the database.
+`demo.html` and the Claude artifact play the same page with sample people and reports from `demo.js`. They never touch the database, and the main site never loads that file. The artifact needs both `index.html` and `demo.js`.
 
 Nobody watches the site all the time, so "I feel unsafe" always says to call 911. It goes to the top of the staff list, but it sends no text or email.
 
