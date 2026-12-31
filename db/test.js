@@ -1,7 +1,7 @@
 const { test, before } = require('node:test'), assert = require('assert')
 const { run } = require('../api/_core'), setup = require('./setup'), places = require('./places')
 let pg, db
-const call = (method, action, input, ip = '1.1.1.1', token, rider) => run(db, method, action, input, { ip, near: 'Edmonton', token, rider }, 'test-secret')
+const call = (method, action, input, ip = '1.1.1.1', token, rider, device) => run(db, method, action, input, { ip, near: 'Edmonton', token, rider, device }, 'test-secret')
 const { hash } = require('../api/_staff')
 // Signs in, swaps the first password for a new one, and returns a way to make calls as that person.
 const signIn = async (user, pass, ip) => {
@@ -108,6 +108,22 @@ test('guessing codes and spamming get stopped, but not for others', async () => 
   for (let i = 0; i < 11; i++) last = (await call('POST', 'report', elevator, '7.7.7.7'))[0]
   assert.equal(last, 429)
   assert.equal((await call('POST', 'report', { ...elevator, issue: 4 }, '7.7.7.7'))[0], 200)
+})
+
+test('one Wi-Fi serves many devices, until the whole network is too much', async () => {
+  const ip = '7.7.7.9', send = d => call('POST', 'report', { ...elevator, stop: '0Stadium', issue: 3 }, ip, undefined, undefined, d), find = (d, code) => call('POST', 'ticket', { code }, ip, undefined, undefined, d)
+  const [, , cookie] = await call('GET', 'me', {}, ip)
+  assert.match(cookie, /^device=[\w-]{22}; Path=\/api; HttpOnly; Secure; SameSite=Strict$/)
+  assert.equal((await call('GET', 'me', {}, ip, undefined, undefined, 'a'))[2], undefined)
+  let last, mine
+  for (let i = 0; i < 11; i++) last = await send('a'), mine ||= last[1].ticket
+  assert.equal(last[0], 429)
+  for (let i = 0; i < 21; i++) last = await find('a', 'aaaaaaaa')
+  assert.equal(last[0], 429)
+  assert.equal((await find('b', mine))[0], 200)
+  for (let i = 0; i < 90; i++) last = await send('b' + i)
+  assert.equal(last[0], 200)
+  assert.equal((await send('new'))[0], 429)
 })
 
 test('no network address is stored, and tables are closed to the public API', async () => {

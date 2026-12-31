@@ -33,6 +33,8 @@ Nobody watches the site all the time, so "I feel unsafe" always says to call 911
 ## Privacy
 
 - IP addresses are never stored, only a scrambled code and a rough city.
+- Reports and wrong codes are counted per device for ten minutes, with ten times as much for the whole network, so a shared Wi-Fi works and spam still stops. The device is a random cookie that goes when the browser closes; only a scrambled form is stored.
+- The picture of a stop shows an inspector or a crew for open problems. It never shows "I feel unsafe" reports, and the security guard is always there.
 - Notes, photos and contact details are only shown to signed-in staff, and removed 30 days after the fix.
 - The log says what happened, who did it, and the scrambled network code and rough city. It is never deleted. It never holds an IP address, a password or what someone typed, and "I feel unsafe" is logged without a name or code.
 - All link and report codes are random; only the database knows what they open.

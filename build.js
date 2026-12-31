@@ -1,5 +1,5 @@
 // Copies only the files visitors may open into public/, and stops the deploy if anything else is in there.
-const fs = require('fs'), FILES = ['index.html', 'demo.html', 'demo.js']
+const fs = require('fs'), FILES = ['index.html', 'demo.html', 'demo.js', 'og.jpg', 'icon.png']
 fs.mkdirSync('public', { recursive: true })
 for (const f of FILES) fs.copyFileSync(f, 'public/' + f)
 fs.copyFileSync('index.html', 'public/404.html')

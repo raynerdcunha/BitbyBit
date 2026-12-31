@@ -83,14 +83,14 @@ module.exports = ({ fail, guard, count, clean, ticketText, text, mail, named, ph
   }
 
   async function claim(db, c, { ref, yes, code }) {
-    const { who, me } = c
+    const { me } = c
     if (typeof ref !== 'string' || !REF.test(ref) || typeof yes !== 'boolean') throw fail(400, 'No such report.')
-    await guard(db, who, 'miss')
+    await guard(db, c, 'miss')
     const theirs = 'ref = $2 and lower(email) = $3 and rider is null and (select issue from reports where id = report_id) <> 4 returning code, (select stop from reports where id = report_id) stop, (select issue from reports where id = report_id) issue'
     const { rows } = yes
       ? await db.query(`update tickets set rider = $1 where code = $4 and ${theirs}`, [me.id, ref, me.email, clean(code)])
       : await db.query(`update tickets set refused = $1 where ${theirs}`, [me.id, ref, me.email])
-    if (!rows.length) { await count(db, who, 'miss'); throw fail(400, yes ? 'That isn’t the code for this report.' : 'No such report.') }
+    if (!rows.length) { await count(db, c, 'miss'); throw fail(400, yes ? 'That isn’t the code for this report.' : 'No such report.') }
     await log(db, c, 'rep', `${yes ? 'Said it’s theirs' : 'Said it’s not theirs'}: ${place(rows[0])}`, { rider: me.id, city: +rows[0].stop[0], code: rows[0].code })
     return { ok: true }
   }

@@ -11,7 +11,7 @@ module.exports = async (req, res) => {
   try { body = req.method === 'POST' ? req.body : req.query } catch { return res.status(400).json({ error: 'That is not valid JSON.' }) }
   let near = ''
   try { near = decodeURIComponent(req.headers['x-vercel-ip-city'] || '') } catch {}
-  const from = { ip: String(req.headers['x-real-ip'] || ''), near, token: req.cookies.staff, rider: req.cookies.rider }
+  const from = { ip: String(req.headers['x-real-ip'] || ''), near, token: req.cookies.staff, rider: req.cookies.rider, device: req.cookies.device }
   const [status, data, cookie] = await run(pool, req.method, req.query.action, body, from, url)
   if (cookie) res.setHeader('Set-Cookie', cookie)
   res.status(status).json(data)

@@ -1,4 +1,4 @@
-const { randomInt, createHmac } = require('crypto')
+const { randomInt, randomBytes, createHmac } = require('crypto')
 const ABC = '23456789abcdefghjkmnpqrstvwxyz'
 const random = () => Array.from({ length: 8 }, () => ABC[randomInt(30)]).join('')
 const ticketText = c => (c.slice(0, 4) + '-' + c.slice(4)).toUpperCase()
@@ -39,35 +39,38 @@ const log = (db, c, kind, what, { name = '', rider = null, city = null, code = n
 const noted = (db, c, what, r) => log(db, c, 'rep', `${what}: ${place(r)}`, { city: +r.stop[0], ...(r.issue === 4 ? { name: 'Rider' } : { code: r.code, rider: r.rider, name: r.rider ? '' : 'Rider without an account' }) })
 
 const LIMITS = { report: 10, unsafe: 30, miss: 20, add: 20, login: 10, name: 30, join: 5 }
-const busy = async (db, who, what) =>
-  (await db.query("select count(*)::int n from hits where who = $1 and what = $2 and at > now() - interval '10 minutes'", [who, what])).rows[0].n >= LIMITS[what]
-const count = (db, who, what) => db.query('insert into hits (who, what) values ($1, $2)', [who, what])
-const guard = async (db, who, what) => { if (await busy(db, who, what)) throw fail(429, 'Too many tries. Wait ten minutes.') }
+// by is a name, a network, or a whole request. A request counts per device, and its network gets ten times as much: a shared Wi-Fi keeps working and spam still stops.
+const keys = by => typeof by === 'string' ? [by, null] : [by.dev, by.who]
+const count = (db, by, what) => db.query('insert into hits (who, what) select k, $2 from unnest($1::text[]) k', [keys(by).filter(Boolean), what])
+const guard = async (db, by, what) => {
+  const { one, net } = (await db.query("select (count(*) filter (where who = $1))::int one, (count(*) filter (where who = $2))::int net from hits where who in ($1, $2) and what = $3 and at > now() - interval '10 minutes'", [...keys(by), what])).rows[0]
+  if (one >= LIMITS[what] || net >= 10 * LIMITS[what]) throw fail(429, 'Too many tries. Wait ten minutes.')
+}
 
 // Looks before counting tries, so wrong codes from a shared network never block a good poster.
-async function go(db, { who }, { code }) {
+async function go(db, by, { code }) {
   const c = clean(code), r = c.length === 8 && (await db.query('select stop, platform, issue from links where code = $1', [c])).rows[0]
-  if (!r) { await guard(db, who, 'miss'); await count(db, who, 'miss'); throw fail(404, 'No stop has that code.') }
+  if (!r) { await guard(db, by, 'miss'); await count(db, by, 'miss'); throw fail(404, 'No stop has that code.') }
   return r
 }
 
-async function ticket(db, { who }, { code }) {
-  await guard(db, who, 'miss')
+async function ticket(db, by, { code }) {
+  await guard(db, by, 'miss')
   const c = clean(code), r = c.length === 8 && (await db.query('select r.stop, r.platform, r.issue, r.answer, riders, status, t.created_at, seen_at, crew_at, fixed_at, l.code share, coalesce(t.note, t.name, t.phone, t.email, t.photo) is not null added, t.ref from tickets t join reports r on r.id = t.report_id left join links l on (l.stop, l.platform, l.issue) = (r.stop, r.platform, r.issue) where t.code = $1', [c])).rows[0]
-  if (!r) { await count(db, who, 'miss'); throw fail(404, 'No report has that code.') }
+  if (!r) { await count(db, by, 'miss'); throw fail(404, 'No report has that code.') }
   return rate(r)
 }
 
 async function report(db, c, { stop, platform = 0, issue, answer }) {
   if (typeof stop !== 'string' || stop.length > 80 || !whole(platform, 1) || !whole(issue, 6) || !whole(answer, 2)) throw fail(400, 'That report is not complete.')
   const { who, near, rider } = c, unsafe = issue === 4, what = unsafe ? 'unsafe' : 'report'
-  await guard(db, who, what)
+  await guard(db, c, what)
   if (!unsafe && (await db.query('select 1 from blocks where who = $1', [who])).rows.length) throw fail(403, 'Reports from this network are paused. You can still send “I feel unsafe”.')
   const link = (await db.query(unsafe
     ? 'select null code from links where stop = $1 and platform = $2 limit 1'
     : 'select code from links where stop = $1 and platform = $2 and issue = $3', unsafe ? [stop, platform] : [stop, platform, issue])).rows[0]
   if (!link) throw fail(400, 'That stop or problem does not exist.')
-  await count(db, who, what)
+  await count(db, c, what)
   const code = random(), me = !unsafe && await riders.session(db, rider)
   const r = (await db.query(`with r as (
       insert into reports (stop, platform, issue, answer) values ($1, $2, $3, $4)
@@ -82,8 +85,7 @@ async function report(db, c, { stop, platform = 0, issue, answer }) {
 
 // Takes one rider's report back. Once staff have opened it, the last rider can't make it disappear.
 async function undo(db, c, { code }) {
-  const { who } = c
-  await guard(db, who, 'miss')
+  await guard(db, c, 'miss')
   const { rows } = await db.query(`with t as (
       delete from tickets t using reports r where t.code = $1 and r.id = t.report_id and (r.status = 0 or r.riders > 1) and r.status < 3 returning r.id, r.stop, r.issue, t.code, t.rider
     ), gone as (
@@ -92,16 +94,15 @@ async function undo(db, c, { code }) {
       update reports r set riders = riders - 1, answer = coalesce((select max(answer) from tickets where report_id = r.id and code <> $1), answer)
       where id in (select id from t) and riders > 1
     ) select * from t`, [clean(code)])
-  if (!rows.length) { await count(db, who, 'miss'); throw fail(404, 'That report can’t be undone any more.') }
+  if (!rows.length) { await count(db, c, 'miss'); throw fail(404, 'That report can’t be undone any more.') }
   await noted(db, c, 'Took back a report', rows[0])
   return { ok: true }
 }
 
 // A rider's note, photo and contact details. Only signed-in staff can read them back.
 async function add(db, c, input) {
-  const { who } = c
-  await guard(db, who, 'add')
-  await count(db, who, 'add')
+  await guard(db, c, 'add')
+  await count(db, c, 'add')
   const v = [['note', 160], ['name', 40], ['phone', 20], ['email', 60]].map(([k, max]) => {
     const x = typeof input[k] === 'string' ? input[k].trim() : ''
     if (x.length > max) throw fail(400, 'That is too long.')
@@ -111,7 +112,7 @@ async function add(db, c, input) {
   const photo = input.photo || null
   if (photo && (typeof photo !== 'string' || photo.length > 4e5 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(photo))) throw fail(400, 'That photo won’t work. Try another one.')
   const { rows } = await db.query('update tickets t set note = $2, name = $3, phone = $4, email = $5, photo = $6 from reports r where t.code = $1 and r.id = t.report_id and r.status < 3 returning t.code, t.rider, r.stop, r.issue', [clean(input.code), ...v, photo])
-  if (!rows.length) { await count(db, who, 'miss'); throw fail(404, 'That report can’t be changed any more.') }
+  if (!rows.length) { await count(db, c, 'miss'); throw fail(404, 'That report can’t be changed any more.') }
   await noted(db, c, 'Added details', rows[0])
   return { ok: true }
 }
@@ -121,18 +122,21 @@ const open = async db => (await db.query('select stop, platform, issue, answer, 
 const kit = { fail, guard, count, random, whole, clean, ticketText, text, mail, named, phoned, prefs, place, rate, log }
 const staff = require('./_staff')(kit), riders = require('./_riders')(kit)
 // Who is signed in on this device, from the cookies alone.
-async function me(db, { token, rider }) {
+async function me(db, c) {
+  const { token, rider } = c
+  if (!c.device) c.cookie = `device=${randomBytes(16).toString('base64url')}; Path=/api; HttpOnly; Secure; SameSite=Strict`
   const s = await staff.session(db, token), r = !s && await riders.session(db, rider)
   return { me: s ? staff.known(s) : r ? riders.known(r) : null }
 }
 const ACTIONS = { go: ['GET', go], ticket: ['POST', ticket], report: ['POST', report], undo: ['POST', undo], add: ['POST', add], open: ['GET', open], me: ['GET', me], ...staff.actions, ...require('./_admin')(kit), ...riders.actions }
 
-async function run(db, method, action, input, { ip, near, token, rider }, secret) {
+async function run(db, method, action, input, { ip, near, token, rider, device }, secret) {
   const a = Object.hasOwn(ACTIONS, action) && ACTIONS[action]
   if (!a) return [404, { error: 'Not found.' }]
   if (a[0] !== method) return [405, { error: 'Wrong method.' }]
   try {
-    const c = { who: createHmac('sha256', secret).update(ip).digest('base64url').slice(0, 22), near: near ? near.slice(0, 40) : null, token, rider }
+    const scramble = v => createHmac('sha256', secret).update(v).digest('base64url').slice(0, 22)
+    const c = { who: scramble(ip), dev: scramble(ip + ' ' + (device || '')), near: near ? near.slice(0, 40) : null, token, rider, device }
     if (a[2] === 'rider') {
       c.me = await riders.session(db, rider)
       if (!c.me) throw fail(401, 'Sign in again.')

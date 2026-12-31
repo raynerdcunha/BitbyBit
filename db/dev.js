@@ -16,7 +16,7 @@ const { run } = require('../api/_core'), setup = require('./setup'), { hash } = 
       let body = ''
       for await (const c of req) body += c
       const jar = n => (req.headers.cookie || '').match(new RegExp('(?:^|; )' + n + '=([^;]+)'))?.[1]
-      const [status, data, cookie] = await run(db, req.method, api[1], req.method === 'POST' ? JSON.parse(body) : Object.fromEntries(u.searchParams), { ip: 'local', near: 'Edmonton', token: jar('staff'), rider: jar('rider') }, 'dev')
+      const [status, data, cookie] = await run(db, req.method, api[1], req.method === 'POST' ? JSON.parse(body) : Object.fromEntries(u.searchParams), { ip: 'local', near: 'Edmonton', token: jar('staff'), rider: jar('rider'), device: jar('device') }, 'dev')
       if (cookie) res.setHeader('Set-Cookie', cookie)
       return res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data))
     }
