@@ -1,14 +1,14 @@
 const { test, before } = require('node:test'), assert = require('assert')
 const { run } = require('../api/_core'), setup = require('./setup'), places = require('./places')
 let pg, db
-const call = (method, action, input, ip = '1.1.1.1', token) => run(db, method, action, input, { ip, near: 'Edmonton', token }, 'test-secret')
+const call = (method, action, input, ip = '1.1.1.1', token, rider) => run(db, method, action, input, { ip, near: 'Edmonton', token, rider }, 'test-secret')
 const { hash } = require('../api/_staff')
 // Signs in, swaps the first password for a new one, and returns a way to make calls as that person.
 const signIn = async (user, pass, ip) => {
   const [status, data, cookie] = await call('POST', 'login', { user, pass }, ip)
   assert.equal(status, 200, data.error)
   assert.match(cookie, /HttpOnly; Secure; SameSite=Strict/)
-  const token = cookie.match(/staff=([^;]+)/)[1], as = (m, a, i) => call(m, a, i, ip, token)
+  const token = cookie.match(/staff=([^;]+)/)[1], as = Object.assign((m, a, i) => call(m, a, i, ip, token), { token })
   if (data.me.must) {
     assert.equal((await as('GET', 'reports'))[0], 403)
     assert.equal((await as('POST', 'password', { old: pass, fresh: 'a new long password' }))[0], 200)
@@ -107,8 +107,8 @@ test('guessing codes and spamming get stopped, but not for others', async () => 
 
 test('no network address is stored, and tables are closed to the public API', async () => {
   for (const t of ['hits', 'log', 'tickets', 'blocks']) assert(!(await db.query('select who from ' + t)).rows.some(r => /\d\.\d/.test(r.who)), t)
-  const t = (await db.query("select relname, relrowsecurity from pg_class where relname in ('links', 'reports', 'tickets', 'hits', 'staff', 'sessions', 'log', 'blocks')")).rows
-  assert(t.length === 8 && t.every(r => r.relrowsecurity))
+  const t = (await db.query("select relname, relrowsecurity from pg_class where relname in ('links', 'reports', 'tickets', 'hits', 'staff', 'sessions', 'log', 'blocks', 'riders', 'rider_sessions')")).rows
+  assert(t.length === 10 && t.every(r => r.relrowsecurity))
 })
 
 test('nobody gets staff pages without signing in', async () => {
@@ -174,4 +174,92 @@ test('admin adds an inspector, who only handles their own city', async () => {
   assert.equal((await boss('POST', 'person', { op: 'reset', user: 'boss' }))[0], 404)
   await boss('POST', 'logout')
   assert.equal((await boss('GET', 'reports'))[0], 401)
+})
+
+// Makes a rider account and returns a way to make calls as that rider.
+const rider = async (email, ip) => {
+  const [status, data, cookie] = await call('POST', 'join', { email, pass: 'practice-only', name: 'Sam' }, ip)
+  assert.equal(status, 200, data.error)
+  assert.match(cookie, /^rider=[\w-]{43}; Path=\/api; HttpOnly; Secure; SameSite=Strict/)
+  const token = cookie.match(/rider=([^;]+)/)[1]
+  return Object.assign((m, a, i) => call(m, a, i, ip, undefined, token), { token })
+}
+const RIDER = [['GET', 'mine'], ['POST', 'claim'], ['POST', 'profile'], ['POST', 'newpass'], ['POST', 'forget']]
+const STAFF = [['GET', 'reports'], ['POST', 'move'], ['GET', 'details'], ['GET', 'office'], ['POST', 'person'], ['POST', 'block'], ['POST', 'password'], ['GET', 'stops']]
+
+test('rider accounts are closed to everyone else, and open nothing for staff pages', async () => {
+  const sam = await rider(' Sam@Mail.example ', '20.0.0.1')
+  assert.deepEqual((await sam('GET', 'mine'))[1].me, { email: 'sam@mail.example', name: 'Sam', phone: null })
+  for (const [m, a] of RIDER) {
+    assert.equal((await call(m, a, {}))[0], 401, a)
+    assert.equal((await call(m, a, {}, '1.1.1.1', sam.token, 'made-up'))[0], 401, a)
+  }
+  for (const [m, a] of STAFF) assert.equal((await call(m, a, {}, '1.1.1.1', sam.token, sam.token))[0], 401, a)
+  const boss = await signIn('boss', 'a new long password', '20.0.0.2')
+  assert.equal((await call('GET', 'mine', {}, '20.0.0.2', undefined, boss.token))[0], 401)
+  assert.equal((await call('POST', 'join', { email: 'SAM@mail.example', pass: 'something else', name: 'X' }, '20.0.0.3'))[0], 409)
+  for (const x of [{}, { email: 'a@b.ca', pass: 'short', name: 'A' }, { email: 'nope', pass: 'practice-only', name: 'A' }, { email: 'a@b.ca', pass: 'practice-only' }, { email: { a: 1 }, pass: ['x'], name: 'A' }]) assert.equal((await call('POST', 'join', x, '20.0.0.3'))[0], 400)
+  const wrong = await call('POST', 'enter', { email: 'sam@mail.example', pass: 'wrong' }, '20.0.0.4'), none = await call('POST', 'enter', { email: 'nobody@mail.example', pass: 'wrong' }, '20.0.0.4')
+  assert.deepEqual(wrong, none)
+  assert.equal(wrong[0], 401)
+  let last
+  for (let i = 0; i < 10; i++) last = (await call('POST', 'enter', { email: 'sam@mail.example', pass: 'guess' + i }, '20.0.0.4'))[0]
+  assert.equal(last, 429)
+  for (let i = 0; i < 6; i++) last = (await call('POST', 'join', { email: `x${i}@mail.example`, pass: 'practice-only', name: 'X' }, '20.0.0.5'))[0]
+  assert.equal(last, 429)
+  assert.equal((await sam('POST', 'newpass', { old: 'nope', fresh: 'practice-only-2' }))[0], 400)
+  assert.equal((await sam('POST', 'newpass', { old: 'practice-only', fresh: 'practice-only-2' }))[0], 200)
+  assert.equal((await call('POST', 'enter', { email: 'sam@mail.example', pass: 'practice-only-2' }, '20.0.0.6'))[0], 200)
+  assert.equal((await sam('POST', 'profile', { name: 'Sam T', phone: '780 555 0100' }))[1].me.phone, '780 555 0100')
+  await sam('POST', 'leave')
+  assert.equal((await sam('GET', 'mine'))[0], 401)
+})
+
+test('reports sent while signed in are linked, "I feel unsafe" never is', async () => {
+  const kim = await rider('kim@mail.example', '21.0.0.1')
+  const [, a] = await kim('POST', 'report', { stop: '1Rundle', platform: 0, issue: 0, answer: 1 }), [, b] = await kim('POST', 'report', { stop: '1Rundle', platform: 0, issue: 4, answer: 1 })
+  assert.deepEqual([a.linked, b.linked], [true, false])
+  await kim('POST', 'add', { code: b.ticket, email: 'kim@mail.example' })
+  const me = (await kim('GET', 'mine'))[1]
+  assert.deepEqual([me.reports.map(r => r.code), me.claims], [[a.ticket], []])
+  assert.equal((await call('POST', 'report', { stop: '1Rundle', platform: 0, issue: 1, answer: 1 }, '21.0.0.2'))[1].linked, false)
+})
+
+test('an older report shows only its date until its code is given, and "not mine" sticks', async () => {
+  const send = async (issue, ip = '22.0.0.1') => {
+    const { ticket } = (await call('POST', 'report', { stop: '1Zoo', platform: 0, issue, answer: 1 }, ip))[1]
+    assert.equal((await call('POST', 'add', { code: ticket, note: 'Secret spot', email: 'Lee@Mail.example' }, ip))[0], 200)
+    return ticket
+  }
+  const one = await send(0), two = await send(1)
+  await send(4)
+  const lee = await rider('lee@mail.example', '22.0.0.2'), other = await rider('eve@mail.example', '22.0.0.3'), claims = async () => (await lee('GET', 'mine'))[1].claims
+  const all = await claims()
+  assert.equal(all.length, 2)
+  assert(all.every(q => Object.keys(q).join() === 'ref,created_at'))
+  assert.deepEqual((await other('GET', 'mine'))[1].claims, [])
+  const ref = (await call('POST', 'ticket', { code: one }))[1].ref, ref2 = (await call('POST', 'ticket', { code: two }))[1].ref
+  assert.equal((await other('POST', 'claim', { ref, yes: true, code: one }))[0], 400)
+  assert.equal((await other('POST', 'claim', { ref, yes: false }))[0], 400)
+  for (const code of [undefined, 'aaaaaaaa', two]) assert.equal((await lee('POST', 'claim', { ref, yes: true, code }))[0], 400)
+  assert.equal((await lee('POST', 'claim', { ref: "x' or 1=1", yes: true, code: one }))[0], 400)
+  assert.equal((await lee('POST', 'claim', { ref, yes: true, code: one }))[0], 200)
+  assert.equal((await lee('POST', 'claim', { ref: ref2, yes: false }))[0], 200)
+  assert.deepEqual(await claims(), [])
+  assert.deepEqual((await lee('GET', 'mine'))[1].reports.map(r => r.code), [one])
+
+  assert.equal((await lee('POST', 'forget'))[0], 200)
+  assert.equal((await lee('GET', 'mine'))[0], 401)
+  assert.equal((await call('POST', 'ticket', { code: one }))[1].stop, '1Zoo')
+  const left = (await db.query('select note, email, rider from tickets where ref = $1', [ref])).rows[0]
+  assert.deepEqual(left, { note: 'Secret spot', email: null, rider: null })
+})
+
+test('guessing a report code from an account gets stopped', async () => {
+  const { ticket } = (await call('POST', 'report', { stop: '1Zoo', platform: 0, issue: 3, answer: 1 }, '23.0.0.1'))[1]
+  await call('POST', 'add', { code: ticket, email: 'ana@mail.example' }, '23.0.0.1')
+  const ana = await rider('ana@mail.example', '23.0.0.2'), [{ ref }] = (await ana('GET', 'mine'))[1].claims
+  let last
+  for (let i = 0; i < 21; i++) last = (await ana('POST', 'claim', { ref, yes: true, code: 'aaaaaaaa' }))[0]
+  assert.equal(last, 429)
 })

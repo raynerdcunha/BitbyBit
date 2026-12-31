@@ -6,7 +6,7 @@ const clean = c => String(c ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 const whole = (v, max) => Number.isInteger(v) && v >= 0 && v <= max
 const fail = (status, error) => Object.assign(new Error(error), { status })
 
-const LIMITS = { report: 10, unsafe: 30, miss: 20, add: 20, login: 10, name: 30 }
+const LIMITS = { report: 10, unsafe: 30, miss: 20, add: 20, login: 10, name: 30, join: 5 }
 const busy = async (db, who, what) =>
   (await db.query("select count(*)::int n from hits where who = $1 and what = $2 and at > now() - interval '10 minutes'", [who, what])).rows[0].n >= LIMITS[what]
 const count = (db, who, what) => db.query('insert into hits (who, what) values ($1, $2)', [who, what])
@@ -21,12 +21,12 @@ async function go(db, { who }, { code }) {
 
 async function ticket(db, { who }, { code }) {
   await guard(db, who, 'miss')
-  const c = clean(code), r = c.length === 8 && (await db.query('select r.stop, r.platform, r.issue, r.answer, riders, status, t.created_at, seen_at, crew_at, fixed_at, l.code share, coalesce(t.note, t.name, t.phone, t.email, t.photo) is not null added from tickets t join reports r on r.id = t.report_id left join links l on (l.stop, l.platform, l.issue) = (r.stop, r.platform, r.issue) where t.code = $1', [c])).rows[0]
+  const c = clean(code), r = c.length === 8 && (await db.query('select r.stop, r.platform, r.issue, r.answer, riders, status, t.created_at, seen_at, crew_at, fixed_at, l.code share, coalesce(t.note, t.name, t.phone, t.email, t.photo) is not null added, t.ref from tickets t join reports r on r.id = t.report_id left join links l on (l.stop, l.platform, l.issue) = (r.stop, r.platform, r.issue) where t.code = $1', [c])).rows[0]
   if (!r) { await count(db, who, 'miss'); throw fail(404, 'No report has that code.') }
   return r
 }
 
-async function report(db, { who, near }, { stop, platform = 0, issue, answer }) {
+async function report(db, { who, near, rider }, { stop, platform = 0, issue, answer }) {
   if (typeof stop !== 'string' || stop.length > 80 || !whole(platform, 1) || !whole(issue, 6) || !whole(answer, 2)) throw fail(400, 'That report is not complete.')
   const unsafe = issue === 4, what = unsafe ? 'unsafe' : 'report'
   await guard(db, who, what)
@@ -36,15 +36,15 @@ async function report(db, { who, near }, { stop, platform = 0, issue, answer }) 
     : 'select code from links where stop = $1 and platform = $2 and issue = $3', unsafe ? [stop, platform] : [stop, platform, issue])).rows[0]
   if (!link) throw fail(400, 'That stop or problem does not exist.')
   await count(db, who, what)
-  const code = random()
+  const code = random(), me = !unsafe && await riders.session(db, rider)
   const r = (await db.query(`with r as (
       insert into reports (stop, platform, issue, answer) values ($1, $2, $3, $4)
       on conflict (stop, platform, issue) where status < 3 and issue <> 4
       do update set riders = reports.riders + 1, answer = greatest(reports.answer, excluded.answer)
       returning id, riders, status
-    ), t as (insert into tickets (code, report_id, answer, who, near) select $5, id, $4, $6, $7 from r)
-    select riders, status from r`, [stop, platform, issue, answer, code, who, near])).rows[0]
-  return { ticket: ticketText(code), share: link.code, riders: r.riders, status: r.status }
+    ), t as (insert into tickets (code, report_id, answer, who, near, rider) select $5, id, $4, $6, $7, $8::bigint from r)
+    select riders, status from r`, [stop, platform, issue, answer, code, who, near, me ? me.id : null])).rows[0]
+  return { ticket: ticketText(code), share: link.code, riders: r.riders, status: r.status, linked: !!me }
 }
 
 // Takes one rider's report back. Once staff have opened it, the last rider can't make it disappear.
@@ -81,16 +81,19 @@ async function add(db, { who }, input) {
 
 const open = async db => (await db.query('select stop, platform, issue, answer, riders, status from reports where status < 3 and issue <> 4 order by id')).rows
 
-const staff = require('./_staff')({ fail, guard, count, random, whole })
-const ACTIONS = { go: ['GET', go], ticket: ['POST', ticket], report: ['POST', report], undo: ['POST', undo], add: ['POST', add], open: ['GET', open], ...staff.actions }
+const staff = require('./_staff')({ fail, guard, count, random, whole }), riders = require('./_riders')({ fail, guard, count, clean, ticketText })
+const ACTIONS = { go: ['GET', go], ticket: ['POST', ticket], report: ['POST', report], undo: ['POST', undo], add: ['POST', add], open: ['GET', open], ...staff.actions, ...riders.actions }
 
-async function run(db, method, action, input, { ip, near, token }, secret) {
+async function run(db, method, action, input, { ip, near, token, rider }, secret) {
   const a = Object.hasOwn(ACTIONS, action) && ACTIONS[action]
   if (!a) return [404, { error: 'Not found.' }]
   if (a[0] !== method) return [405, { error: 'Wrong method.' }]
   try {
-    const c = { who: createHmac('sha256', secret).update(ip).digest('base64url').slice(0, 22), near: near ? near.slice(0, 40) : null, token }
-    if (a[2]) {
+    const c = { who: createHmac('sha256', secret).update(ip).digest('base64url').slice(0, 22), near: near ? near.slice(0, 40) : null, token, rider }
+    if (a[2] === 'rider') {
+      c.me = await riders.session(db, rider)
+      if (!c.me) throw fail(401, 'Sign in again.')
+    } else if (a[2]) {
       c.me = await staff.session(db, token)
       if (!c.me) throw fail(401, 'Sign in again.')
       if (c.me.must_change && action !== 'password') throw fail(403, 'Choose your own password first.')

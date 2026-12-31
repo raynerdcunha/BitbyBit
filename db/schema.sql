@@ -80,3 +80,23 @@ alter table staff enable row level security;
 alter table sessions enable row level security;
 alter table log enable row level security;
 alter table blocks enable row level security;
+
+-- Optional rider accounts. ref names a report to its rider without giving away its code.
+create table if not exists riders (
+  id bigint generated always as identity primary key,
+  email text not null unique,
+  name text not null,
+  phone text,
+  pass text not null,
+  created_at timestamptz not null default now()
+);
+create table if not exists rider_sessions (
+  token text primary key,
+  rider bigint not null references riders (id) on delete cascade,
+  expires_at timestamptz not null
+);
+alter table tickets add column if not exists ref uuid not null default gen_random_uuid(),
+  add column if not exists rider bigint references riders (id) on delete set null,
+  add column if not exists refused bigint references riders (id) on delete set null;
+alter table riders enable row level security;
+alter table rider_sessions enable row level security;

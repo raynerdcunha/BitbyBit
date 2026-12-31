@@ -152,4 +152,4 @@ const tidy = async db => {
   await db.query('delete from sessions where expires_at < now()')
   await db.query("update tickets t set note = null, name = null, phone = null, email = null, photo = null from reports r where r.id = t.report_id and r.fixed_at < now() - interval '30 days' and coalesce(t.note, t.name, t.phone, t.email, t.photo) is not null")
 }
-Object.assign(module.exports, { hash, tidy })
+Object.assign(module.exports, { hash, tidy, matches, sha, NOBODY })
