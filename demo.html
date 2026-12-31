@@ -27,7 +27,7 @@ const point=async get=>{const e=await find(get);e.scrollIntoView({block:'nearest
 const tap=async(s,ms=3000)=>{(await point(typeof s==='string'?()=>pg().querySelector(s):s)).click();await w(ms)}
 const me_=()=>D().querySelector('#me')
 const signIn=async mail=>{await tap(me_,1000);await tap(`[data-au="${/@/.test(mail)?'in':'mail'}"]`,900);await tap(`[data-fill="${mail}"]`,600);await tap('form .go',3000)}
-const signOut=async()=>{await tap(me_,1000);await tap('[data-out]',2800)}
+const signOut=async(who,name)=>{await say(who,name+' signs out.',0);await tap(me_,1000);await tap('[data-out]',2800)}
 const scan=async i=>{f.contentWindow.__t.visit({s:'0Corona',p:0,i});await w(3800)}
 try{
 sessionStorage.removeItem('lrt-tiny-cities');await new Promise(r=>{f.onload=r;f.src='index.html?d='+Date.now()})
@@ -40,7 +40,7 @@ await say('Rider','The elevator is broken, so Sam taps it.',1800);await tap('[da
 await say('Rider','One question, one tap, and it’s sent.',1500);await tap('[data-a="2"]',3500)
 await say('Rider','Sam can share the problem.',1500);await tap('[data-sh]',1500)
 await say('Rider','A friend can scan this code, or Sam can send the link. Real links are random, so they say nothing about Sam or the stop.',4500)
-await tap(()=>D().querySelector('dialog [data-bx]'),1000);await signOut()
+await tap(()=>D().querySelector('dialog [data-bx]'),1000);await signOut('Rider','Sam')
 await say('Friend','A friend opens Sam’s link. No account needed.',1500);await scan(2)
 await say('Friend','It opens on the same problem. Their answer joins Sam’s report.',3000);await tap('[data-a="1"]',3500)
 await say('Friend','Now two riders have reported it.',3000)
@@ -49,9 +49,9 @@ await tap(()=>[...pg().querySelectorAll('.rr')].find(b=>/Broken elevator/.test(b
 await say('Inspector','Nobody has it yet. Dana takes it, so everyone can see who has it, then sends a crew.',2500);await tap('[data-take]',2000);await tap('[data-up]',3500)
 await say('Inspector','Inspectors have the QR codes too, for their own city.',1200)
 await tap(()=>[...pg().querySelectorAll('button')].find(b=>/Back to all/.test(b.textContent)),1500);await tap('[data-tab="3"]',3500)
-await tap('.two [data-big]',3500);await tap(()=>D().querySelector('dialog [data-bx]'),1000);await signOut()
+await tap('.two [data-big]',3500);await tap(()=>D().querySelector('dialog [data-bx]'),1000);await signOut('Inspector','Dana')
 await say('Admin','Alex runs both cities, can assign reports, and also gets people and the activity log.',1500);await signIn('alex')
-await tap('[data-tab="1"]',2800);await tap('[data-tab="2"]',2800);await tap('[data-tab="3"]',2800);await signOut()
+await tap('[data-tab="1"]',2800);await tap('[data-tab="2"]',2800);await tap('[data-tab="3"]',2800);await signOut('Admin','Alex')
 await say('Rider','Sam comes back to check on the report.',1200);await signIn('sam@mail.example');await tap(me_,1500);await tap('[data-mine]',3500)
 await say('Done','A crew is on the way, and Sam can see it. That’s the whole story.',0);$('#pause').hidden=true
 }catch(e){if(e!=='stopped'){$('#who').textContent='Stopped';$('#cap').textContent=e.message+'. Press Start again.';$('#pause').hidden=true}}
