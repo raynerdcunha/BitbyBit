@@ -21,7 +21,6 @@ const { run } = require('../api/_core'), setup = require('./setup'), { hash } = 
       return res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data))
     }
     const file = /^\/demo\.(html|js)$/.test(u.pathname) ? u.pathname.slice(1) : /^\/(index\.html|[2-9a-z]{8})?$/.test(u.pathname) ? 'index.html' : null
-    if (!file) return res.writeHead(404).end('Not found')
-    res.writeHead(200, { 'Content-Type': file === 'demo.js' ? 'text/javascript' : 'text/html', 'Cache-Control': 'no-store' }).end(fs.readFileSync(path.join(__dirname, '..', file)))
+    res.writeHead(file ? 200 : 404, { 'Content-Type': file === 'demo.js' ? 'text/javascript' : 'text/html', 'Cache-Control': 'no-store' }).end(fs.readFileSync(path.join(__dirname, '..', file || 'index.html')))
   }).listen(5188, '127.0.0.1', () => console.log('http://localhost:5188'))
 })()

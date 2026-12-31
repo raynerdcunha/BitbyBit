@@ -8,6 +8,12 @@ window.DEMO = (() => {
   const ago = min => new Date(Date.now() - min * 6e4).toISOString(), now = () => ago(0)
   const code = () => Array.from({ length: 8 }, () => '23456789ABCDEFGHJKMNPQRSTVWXYZ'[Math.random() * 30 | 0]).join('').replace(/^.{4}/, '$&-')
   const tidy = c => String(c ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^.{4}/, '$&-')
+  // Demo links only: worked out from the place, so they open the same stop on any phone. Real codes are random and live in the database.
+  const linkOf = (stop, platform, issue) => {
+    let h = [...`${stop}|${platform}|${issue ?? ''}`].reduce((h, c) => Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0, 2166136261)
+    return Array.from({ length: 8 }, () => '23456789abcdefghjkmnpqrstvwxyz'[(h = Math.imul(h ^ h >>> 15, 2246822507) + 13 >>> 0) % 30]).join('')
+  }
+  const shareOf = r => r.issue === 4 ? null : linkOf(r.stop, r.platform, r.issue)
   const text = v => typeof v === 'string' ? v.trim() : ''
   let nid = 1
 
@@ -95,9 +101,12 @@ window.DEMO = (() => {
   // The third value in api/ is who may call it: 1 staff, 2 admin, 'rider' a signed-in rider.
   const ACTIONS = {
     me: [() => ({ me: card(me) })],
-    go: [() => fail(404, 'No stop has that code.')],
+    go: [d => {
+      for (const stop of Object.keys(__t.ST)) for (const platform of [0, 1]) for (const issue of [null, 0, 1, 2, 3, 5, 6]) if (linkOf(stop, platform, issue) === d.code) return { stop, platform, issue }
+      fail(404, 'No stop has that code.')
+    }],
     open: [() => reports.filter(r => r.status < 3 && r.issue !== 4).map(rate)],
-    ticket: [d => { const t = ticketOf(d.code); return { ...rate(t.report), ...dates(t.report), share: null, added: !!t.added, ref: t.ref } }],
+    ticket: [d => { const t = ticketOf(d.code); return { ...rate(t.report), ...dates(t.report), share: shareOf(t.report), added: !!t.added, ref: t.ref } }],
     report: [d => {
       if (d.issue !== 4 && blocks.includes(HERE)) fail(403, 'Reports from this network are paused. You can still send “I feel unsafe”.')
       let r = d.issue !== 4 && reports.find(r => r.stop === d.stop && r.platform === d.platform && r.issue === d.issue && r.status < 3)
@@ -107,7 +116,7 @@ window.DEMO = (() => {
       tickets.push(t)
       noted(r.riders === 1 ? 'New report' : 'Joined a report', t)
       const { stop, platform, issue, ...rest } = rate(r)
-      return { ...rest, ticket: t.code, share: null, linked: !!t.rider }
+      return { ...rest, ticket: t.code, share: shareOf(r), linked: !!t.rider }
     }],
     undo: [d => {
       const t = ticketOf(d.code), r = t.report
@@ -141,7 +150,7 @@ window.DEMO = (() => {
     profile: [d => { me.name = named(d.name); me.phone = text(d.phone) || null; return { me: card(me) } }, 'rider'],
     mine: [() => ({
       me: card(me),
-      reports: tickets.filter(t => t.rider === me).reverse().map(t => ({ ...rate(t.report), ...dates(t.report), created_at: t.created_at, share: null, added: !!t.added, code: t.code })),
+      reports: tickets.filter(t => t.rider === me).reverse().map(t => ({ ...rate(t.report), ...dates(t.report), created_at: t.created_at, share: shareOf(t.report), added: !!t.added, code: t.code })),
       claims: tickets.filter(t => !t.rider && t.refused !== me && t.report.issue !== 4 && t.added?.email?.toLowerCase() === me.email).map(t => ({ ref: t.ref, created_at: t.created_at }))
     }), 'rider'],
     claim: [d => {
@@ -164,7 +173,7 @@ window.DEMO = (() => {
     everywhere: [() => signOut('Signed out of all devices'), 1],
     prefs: [setPrefs, 1],
     password: [setPass, 1],
-    stops: [() => ({}), 1],
+    stops: [() => Object.fromEntries(Object.keys(__t.ST).map(s => [s, linkOf(s, 0, null)])), 1],
     reports: [() => {
       const yours = r => r.yours && !r.status
       return { me: card(me), reports: reports.filter(mine).map(show).sort((a, b) => (b.issue === 4) - (a.issue === 4) || yours(b) - yours(a) || b.score - a.score || a.id - b.id) }
