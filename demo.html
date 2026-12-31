@@ -24,7 +24,7 @@ const w=async ms=>{for(let t=0;t<ms||paused;){await new Promise(r=>setTimeout(r,
 const say=async(who,text,ms=3200)=>{$('#who').textContent=who;$('#cap').textContent=text;await w(ms)}
 const find=async get=>{for(let i=0;i<50;i++){const e=get();if(e)return e;await w(100)}throw Error('Could not find a button')}
 const point=async get=>{const e=await find(get);e.scrollIntoView({block:'nearest'});await w(300);const r=e.getBoundingClientRect(),o=D().createElement('div');o.style.cssText=`position:fixed;z-index:99;pointer-events:none;box-sizing:border-box;left:${r.left-7}px;top:${r.top-7}px;width:${r.width+14}px;height:${r.height+14}px;border:5px solid #d0021b;border-radius:18px`;(D().querySelector('dialog[open]')||D().body).append(o);try{await w(1300)}finally{o.remove()}return e}
-const tap=async(s,ms=3000)=>{(await point(typeof s==='string'?()=>pg().querySelector(s):s)).click();await w(ms)}
+const tap=async(s,ms=3000)=>{const get=typeof s==='string'?()=>pg().querySelector(s):s;await point(get);(await find(get)).click();await w(ms)}
 const me_=()=>D().querySelector('#me')
 const signIn=async mail=>{await tap(me_,1000);await tap(`[data-au="${/@/.test(mail)?'in':'mail'}"]`,900);await tap(`[data-fill="${mail}"]`,600);await tap('form .go',3000)}
 const signOut=async(who,name)=>{await say(who,name+' signs out.',0);await tap(me_,1000);await tap('[data-out]',2800)}
