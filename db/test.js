@@ -15,8 +15,8 @@ const signIn = async (user, pass, ip) => {
   }
   return as
 }
-const ADMIN = [['GET', 'people'], ['POST', 'person'], ['POST', 'riders'], ['POST', 'member'], ['GET', 'logs'], ['GET', 'nets'], ['POST', 'block']]
-const STAFF = [['GET', 'reports'], ['POST', 'move'], ['GET', 'details'], ['POST', 'password'], ['POST', 'prefs'], ['POST', 'everywhere'], ['GET', 'stops'], ...ADMIN]
+const ADMIN = [['POST', 'assign'], ['GET', 'people'], ['POST', 'person'], ['POST', 'riders'], ['POST', 'member'], ['GET', 'logs'], ['GET', 'nets'], ['POST', 'block']]
+const STAFF = [['GET', 'reports'], ['POST', 'move'], ['POST', 'take'], ['POST', 'give'], ['GET', 'details'], ['POST', 'password'], ['POST', 'prefs'], ['POST', 'everywhere'], ['GET', 'stops'], ...ADMIN]
 const elevator = { stop: '0Corona', platform: 0, issue: 2, answer: 1 }
 
 before(async () => {
@@ -138,7 +138,7 @@ test('admin adds an inspector, who only handles their own city', async () => {
   assert(seen.every(r => r.stop[0] === '0') && seen.some(r => r.issue === 4))
   assert((await dana('GET', 'stops'))[1]['1Chinook'] === undefined)
   const far = (await boss('GET', 'reports'))[1].reports.find(r => r.stop === '1Chinook')
-  assert.equal((await dana('POST', 'move', { id: far.id, from: 0, to: 1 }))[0], 409)
+  assert.equal((await dana('POST', 'take', { id: far.id }))[0], 409)
   assert.deepEqual((await dana('GET', 'details', { id: String(far.id) }))[1], [])
 
   const near = seen.find(r => r.stop === '0Clareview' && r.issue === 0)
@@ -150,8 +150,11 @@ test('admin adds an inspector, who only handles their own city', async () => {
   assert(ticket.added && !JSON.stringify(ticket).includes('sam@'))
 
   assert.equal((await dana('POST', 'move', { id: near.id, from: 0, to: 2 }))[0], 400)
-  for (const to of [1, 2, 3]) assert.equal((await dana('POST', 'move', { id: near.id, from: to - 1, to }))[0], 200)
-  assert.equal((await dana('POST', 'move', { id: near.id, from: 0, to: 1 }))[0], 409)
+  assert.equal((await dana('POST', 'move', { id: near.id, from: 0, to: 1 }))[0], 400)
+  assert.equal((await dana('POST', 'move', { id: near.id, from: 1, to: 2 }))[0], 403)
+  assert.equal((await dana('POST', 'take', { id: near.id }))[0], 200)
+  for (const to of [2, 3]) assert.equal((await dana('POST', 'move', { id: near.id, from: to - 1, to }))[0], 200)
+  assert.equal((await dana('POST', 'move', { id: near.id, from: 1, to: 2 }))[0], 409)
   const done = (await call('POST', 'ticket', { code: mine.ticket }))[1]
   assert(done.status === 3 && done.seen_at && done.crew_at && done.fixed_at)
   await call('POST', 'report', { stop: '0Clareview', platform: 0, issue: 0, answer: 1 }, '9.9.9.5')
@@ -389,7 +392,7 @@ test('the log tells what happened, who and where, by city, and keeps going', asy
   await call('POST', 'enter', { email: 'typed@mail.example', pass: 'hunter22' }, '35.0.0.4')
   await call('POST', 'enter', { email: 'eli@mail.example', pass: 'hunter22' }, '35.0.0.4')
   const id = (await kit('GET', 'reports'))[1].reports.find(r => r.stop === '1Sunalta' && r.issue === 3).id
-  await kit('POST', 'move', { id, from: 0, to: 1 })
+  await kit('POST', 'take', { id })
   await kit('POST', 'logout')
 
   const cal = await lines(admin, { city: '1' }), edm = await lines(admin, { city: '0' }), at = w => cal.find(l => l.what.includes(w))
@@ -397,7 +400,7 @@ test('the log tells what happened, who and where, by city, and keeps going', asy
   assert(!edm.some(l => l.what.includes('Sunalta') || l.name === 'Kit'))
   const made = at('New report: Lights out at Sunalta')
   assert.deepEqual([made.name, made.code, made.near, made.city], ['Sam', ticket, 'Edmonton', 1])
-  assert.deepEqual([at('Joined a report: Lights out').name, at('Added details').code, at('Lights out at Sunalta marked seen').name], ['Rider without an account', ticket, 'Kit'])
+  assert.deepEqual([at('Joined a report: Lights out').name, at('Added details').code, at('Took Lights out at Sunalta').name], ['Rider without an account', ticket, 'Kit'])
   const unsafe = at('I feel unsafe at Sunalta')
   assert.deepEqual([unsafe.name, unsafe.code, unsafe.who], ['Rider', null, made.who])
   assert.deepEqual(cal.filter(l => l.what === 'Wrong password').slice(0, 3).map(l => [l.name, l.city]), [['Sam', null], ['Unknown account', null], ['Unknown account', null]])
@@ -423,4 +426,77 @@ test('a server problem never shows paths, SQL or code', async () => {
     for (const [m, a, i] of [['GET', 'open', {}], ['POST', 'login', { user: 'boss', pass: 'x' }], ['POST', 'report', elevator], ['GET', 'me', {}], ['GET', 'reports', {}]])
       assert.deepEqual((await run(broken, m, a, i, { ip: '1.1.1.1', near: '', token: 't', rider: 't' }, 's')).slice(0, 2), [500, { error: 'Something went wrong. Try again.' }], a)
   } finally { console.error = keep }
+})
+
+test('a report has one owner, who alone moves it on', async () => {
+  const admin = await boss('40.0.0.1'), ann = await hire(admin, 'ann', 0, '40.0.0.2'), bob = await hire(admin, 'bob', 0, '40.0.0.3'), cam = await hire(admin, 'cam', 1, '40.0.0.4')
+  const send = async (stop, issue = 0) => {
+    const { ticket } = (await call('POST', 'report', { stop, platform: 0, issue, answer: 1 }, '40.0.1.1'))[1]
+    const { id } = (await admin('GET', 'reports'))[1].reports.filter(r => r.stop === stop && r.issue === issue && r.status < 3).at(-1)
+    return { ticket, id }
+  }
+  const see = async (as, id) => (await as('GET', 'reports'))[1].reports.find(r => r.id === id), take = (as, id) => as('POST', 'take', { id }), move = (as, id, from, to) => as('POST', 'move', { id, from, to })
+  const a = await send('0Southgate')
+  let r = await see(ann, a.id)
+  assert.deepEqual([r.status, r.owner, r.by, r.yours], [0, null, null, false])
+
+  const both = await Promise.all([take(ann, a.id), take(bob, a.id)]), [won, lost] = both[0][0] === 200 ? both : [...both].reverse(), first = both[0][0] === 200 ? ann : bob, other = first === ann ? bob : ann, name = first === ann ? 'Ann' : 'Bob'
+  assert.deepEqual([won[0], won[1].yours, won[1].status, lost[0], lost[1].error], [200, true, 1, 403, name + ' has this report.'])
+  assert.deepEqual([(await see(other, a.id)).by, (await see(other, a.id)).yours], [name, false])
+  for (const no of [move(other, a.id, 1, 2), move(other, a.id, 1, 0), other('POST', 'give', { id: a.id }), take(other, a.id)]) assert.equal((await no)[0], 403)
+  for (const no of [take(cam, a.id), move(cam, a.id, 1, 2), cam('POST', 'give', { id: a.id })]) assert.equal((await no)[0], 409)
+  assert.equal((await other('POST', 'assign', { id: a.id, to: 'bob' }))[0], 403)
+
+  await call('POST', 'report', { stop: '0Southgate', platform: 0, issue: 0, answer: 2 }, '40.0.1.2')
+  assert.equal((await see(first, a.id)).yours, true)
+  assert.equal((await move(first, a.id, 1, 2))[0], 200)
+  assert.equal((await first('POST', 'give', { id: a.id }))[1].status, 2)
+  assert.equal((await move(first, a.id, 2, 3))[1].error, 'Take this report first.')
+  assert.deepEqual((({ status, yours }) => [status, yours])((await take(other, a.id))[1]), [2, true])
+  assert.equal((await move(admin, a.id, 2, 1))[0], 200)
+  r = (await move(other, a.id, 1, 0))[1]
+  assert.deepEqual([r.status, r.owner, r.seen_at], [0, null, null])
+
+  const b = await send('0Southgate', 1), assign = (to, id = b.id) => admin('POST', 'assign', { id, to })
+  for (const to of ['cam', 'boss', 'nobody', null]) assert.equal((await assign(to))[0], 400)
+  assert.equal((await assign('ann'))[0], 200)
+  r = await see(ann, b.id)
+  assert.deepEqual([r.status, r.yours, r.by], [0, true, 'Ann'])
+  const mine = (await ann('GET', 'reports'))[1].reports, spot = mine.findIndex(x => x.id === b.id)
+  assert(mine.slice(0, spot).every(x => x.issue === 4 || (x.yours && !x.status)))
+  assert.equal((await call('POST', 'ticket', { code: b.ticket }))[1].status, 0)
+  assert.equal((await take(bob, b.id))[0], 403)
+  assert.equal((await assign('bob'))[1].by, 'Bob')
+  assert.equal((await take(ann, b.id))[0], 403)
+  assert.equal((await take(bob, b.id))[1].status, 1)
+  assert.deepEqual((({ status, by }) => [status, by])((await assign('ann'))[1]), [1, 'Ann'])
+  assert.equal((await take(admin, b.id))[1].yours, true)
+  assert.equal((await admin('POST', 'give', { id: b.id }))[1].owner, null)
+
+  const u = await send('0Southgate', 4)
+  await assign('ann', u.id)
+  await assign('ann')
+  await assign('ann', a.id)
+  assert.equal((await see(bob, u.id)).by, 'Ann')
+  assert.equal((await admin('GET', 'people'))[1].find(p => p.username === 'ann').open, 3)
+  const [, renamed] = await admin('POST', 'person', { op: 'save', user: 'ann', name: 'Ann', to: 'ann.lee', city: 0 })
+  assert.deepEqual([renamed, (await see(admin, b.id)).owner], [{ user: 'ann.lee', freed: 0 }, 'ann.lee'])
+  assert.equal((await admin('POST', 'person', { op: 'save', user: 'ann.lee', name: 'Ann', to: 'ann.lee', city: 1 }))[1].freed, 3)
+  assert.equal((await see(admin, b.id)).owner, null)
+  await assign('bob')
+  assert.equal((await admin('POST', 'person', { op: 'active', user: 'bob', active: false }))[1].freed, 1)
+  assert.equal((await assign('bob'))[0], 400)
+
+  await assign('ann.lee', (await send('1Zoo', 6)).id)
+  await take(admin, b.id)
+  await move(admin, b.id, 1, 2)
+  await move(admin, b.id, 2, 3)
+  assert.equal((await see(admin, (await send('0Southgate', 1)).id)).owner, null)
+
+  const rae = await rider('rae@mail.example', '40.0.0.9')
+  await rae('POST', 'report', { stop: '1Zoo', platform: 0, issue: 6, answer: 1 })
+  const seen = JSON.stringify([await call('GET', 'open'), await call('POST', 'ticket', { code: a.ticket }), await call('POST', 'ticket', { code: b.ticket }), await rae('GET', 'mine')])
+  assert(!/"(owner|by|yours)"|Boss|Ann|Bob|ann\.lee/.test(seen), seen)
+  const said = (await lines(admin, { kind: 'adm' })).map(l => `${l.name}: ${l.what}`)
+  for (const x of [name + ': Took Ice or snow at Southgate', name + ': Put Ice or snow at Southgate back in the pool', 'Boss: Assigned Blocked path at Southgate to Ann', 'Boss: Took Blocked path at Southgate over from Ann', 'Boss: 3 open reports from Ann went back to the pool']) assert(said.includes(x), x)
 })

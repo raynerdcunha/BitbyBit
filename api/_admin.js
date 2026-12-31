@@ -7,8 +7,8 @@ module.exports = ({ fail, random, whole, text, mail, named, phoned, log }) => {
   const all = async (db, q, p = []) => (await db.query(q, p)).rows
   const taken = m => e => { throw e.code === '23505' ? fail(409, m) : e }
 
-  const people = db => all(db, `select username, name, city, active, (select count(*)::int from sessions x where x.username = staff.username and expires_at > now()) devices
-    from staff where role = 1 order by name, username`)
+  const people = db => all(db, `select username, name, city, active, (select count(*)::int from sessions x where x.username = staff.username and expires_at > now()) devices,
+    (select count(*)::int from reports where owner = staff.username and status < 3) open from staff where role = 1 order by name, username`)
 
   async function person(db, c, { op, user, name, to, city, active }) {
     const note = what => log(db, c, 'adm', what, { name: c.me.name })
@@ -26,6 +26,12 @@ module.exports = ({ fail, random, whole, text, mail, named, phoned, log }) => {
     const s = (await all(db, 'select username, name, city from staff where username = $1 and role = 1', [user]))[0]
     if (!s) throw fail(404, 'No inspector has that username.')
     const out = () => db.query('delete from sessions where username = $1', [user])
+    // Open reports they can no longer handle go back to the pool.
+    const free = async (who, city) => {
+      const n = (await all(db, 'update reports set owner = null where owner = $1 and status < 3 and ($2::int is null or left(stop, 1) <> $2::text) returning id', [who, city])).length
+      if (n) await note(`${n} open report${n > 1 ? 's' : ''} from ${name || s.name} went back to the pool`)
+      return n
+    }
     if (op === 'save') {
       name = named(name)
       to = good(text(to).toLowerCase())
@@ -37,14 +43,15 @@ module.exports = ({ fail, random, whole, text, mail, named, phoned, log }) => {
       }
       await db.query('update staff set username = $2, name = $3, city = $4 where username = $1', [user, to, name, city]).catch(taken('Someone already has that username.'))
       if (what.length) await note(`Changed ${name}’s ${and(what)}`)
-      if (city !== s.city) await note(`Moved ${name} to ${CITY[city]}`)
-      return { user: to }
+      if (city === s.city) return { user: to, freed: 0 }
+      await note(`Moved ${name} to ${CITY[city]}`)
+      return { user: to, freed: await free(to, city) }
     }
     if (op === 'active' && typeof active === 'boolean') {
       await db.query('update staff set active = $2 where username = $1', [user, active])
       if (!active) await out()
       await note(`Turned ${active ? 'on' : 'off'} ${s.name}’s account`)
-      return { user }
+      return { user, freed: active ? 0 : await free(user, null) }
     }
     if (op === 'reset') {
       const pass = random() + '-' + random()

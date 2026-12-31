@@ -114,3 +114,6 @@ insert into log (kind, name, what, who, near, at, city, code, rider)
     'Report: ' || (array['Ice or snow', 'Blocked path', 'Broken elevator', 'Lights out', 'I feel unsafe', 'Ticket machine', 'Vandalism'])[issue + 1] || ' at ' || substr(stop, 2),
     t.who, t.near, t.created_at, left(stop, 1)::smallint, case when issue <> 4 then t.code end, case when issue <> 4 then t.rider end
   from tickets t join reports r on r.id = t.report_id where t.who is not null and not exists (select 1 from log where kind = 'rep');
+
+-- Who on staff has a report. Empty means it waits in the pool. Set while the report is still new means assigned, not accepted yet.
+alter table reports add column if not exists owner text references staff (username) on update cascade on delete set null;
