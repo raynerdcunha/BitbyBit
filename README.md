@@ -12,6 +12,7 @@ A student project for reporting access and safety problems at Edmonton and Calga
 | `index.html` | The whole site: page, styles, maps and code. No build step. |
 | `demo.html` | Plays the main story with captions |
 | `check.js` | Quick check of the page before each deploy: `node check.js` |
+| `build.js` | Copies only the public pages into `public/` and stops the deploy if anything else is there |
 | `vercel.json` | Security headers and short links for Vercel |
 | `api/` | The server: looks up codes, takes reports, limits guessing |
 | `db/` | Tables, setup and tests: `npm test` |

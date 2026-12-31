@@ -6,7 +6,7 @@
     "check": "node check.js",
     "test": "node --test db/test.js",
     "setup": "node db/setup.js",
-    "build": "node check.js && node db/setup.js && node -e \"const f=require('fs');f.mkdirSync('public',{recursive:true});for(const n of['index.html','demo.html'])f.copyFileSync(n,'public/'+n)\"",
+    "build": "node check.js && node db/setup.js && node build.js",
     "dev": "node db/dev.js"
   },
   "dependencies": {

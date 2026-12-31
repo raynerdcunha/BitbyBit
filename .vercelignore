@@ -1,4 +1,7 @@
 README.md
 db/test.js
 db/dev.js
-STAFF-LOGINS.txt
+STAFF-LOGINS*
+.env*
+*.pem
+public

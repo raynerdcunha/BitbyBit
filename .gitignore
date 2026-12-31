@@ -1,5 +1,6 @@
 .vercel
 .env*
+*.pem
 node_modules
 public
-STAFF-LOGINS.txt
+STAFF-LOGINS*

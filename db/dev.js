@@ -7,7 +7,10 @@ const { run } = require('../api/_core'), setup = require('./setup'), { hash } = 
   const db = { query: (q, p) => p || !q.includes(';') ? pg.query(q, p) : pg.exec(q) }
   const pass = await hash('practice-only')
   await setup(db, [['admin', 'Alex', 2, null], ['edmonton', 'Dana', 1, 0], ['calgary', 'Omar', 1, 1]].map(([user, name, role, city]) => ({ user, name, role, city, hash: pass })))
+  // Same security headers as the real site, so problems show up here first.
+  const headers = require('../vercel.json').headers[0].headers
   http.createServer(async (req, res) => {
+    for (const h of headers) res.setHeader(h.key, h.value)
     const u = new URL(req.url, 'http://localhost'), api = u.pathname.match(/^\/api\/(\w+)$/)
     if (api) {
       let body = ''
