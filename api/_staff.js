@@ -8,16 +8,14 @@ const matches = async (pass, stored) => {
 }
 const sha = t => createHash('sha256').update(t).digest('hex')
 const NOBODY = '00'.repeat(16) + ':' + '00'.repeat(32)
-const HOURS = 12, cookie = (t, age) => `staff=${t}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`
-const STATUS = ['new', 'seen', 'on the way', 'fixed'], CITY = ['Edmonton', 'Calgary']
-const ISSUES = ['Ice or snow', 'Blocked path', 'Broken elevator', 'Lights out', 'I feel unsafe', 'Ticket machine', 'Vandalism']
+// How long a sign-in lasts, for staff and riders, counted from when they signed in.
+const HOURS = 48, cookie = (t, age) => `staff=${t}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`
+const STATUS = ['new', 'seen', 'on the way', 'fixed']
 
-module.exports = ({ fail, guard, count, random, whole }) => {
-  const text = v => typeof v === 'string' ? v.trim() : ''
-  const log = (db, c, kind, name, what) => db.query('insert into log (kind, name, what, who, near) values ($1, $2, $3, $4, $5)', [kind, name, what, c.who, c.near])
-  const newPass = () => random() + '-' + random()
-
-  const session = async (db, token) => token && (await db.query('select username, name, role, city, must_change from sessions join staff using (username) where token = $1 and expires_at > now() and active', [sha(token)])).rows[0]
+module.exports = ({ fail, guard, count, whole, text, log, place, rate, prefs }) => {
+  const session = async (db, token) => token && (await db.query('select username, name, role, city, must_change, prefs, (select count(*)::int from sessions x where x.username = staff.username and expires_at > now()) devices from sessions join staff using (username) where token = $1 and expires_at > now() and active', [sha(token)])).rows[0]
+  const known = s => ({ user: s.username, name: s.name, role: s.role, city: s.city, must: s.must_change, prefs: s.prefs, devices: s.devices })
+  const own = c => ({ name: c.me.name, city: c.me.city })
 
   async function login(db, c, { user, pass }) {
     user = text(user).toLowerCase().slice(0, 30)
@@ -28,24 +26,40 @@ module.exports = ({ fail, guard, count, random, whole }) => {
     if (!await matches(pass, s ? s.pass : NOBODY) || !s) {
       await count(db, c.who, 'login')
       await count(db, 'name ' + user, 'name')
-      await log(db, c, 'in', s ? s.name : 'Unknown username', 'Wrong username or password')
+      await log(db, c, 'in', 'Wrong password', s ? { name: s.name, city: s.city } : { name: 'Unknown account' })
       throw fail(401, 'That username and password don’t match.')
     }
     if (!s.active) {
-      await log(db, c, 'in', s.name, 'Tried to sign in, account is off')
+      await log(db, c, 'in', 'Tried to sign in, account is off', { name: s.name, city: s.city })
       throw fail(403, 'This account is turned off. Ask your admin.')
     }
     const token = randomBytes(32).toString('base64url')
     await db.query(`insert into sessions (token, username, expires_at) values ($1, $2, now() + interval '${HOURS} hours')`, [sha(token), user])
-    await log(db, c, 'in', s.name, 'Signed in')
+    await log(db, c, 'in', 'Signed in', { name: s.name, city: s.city })
     await tidy(db)
     c.cookie = cookie(token, HOURS * 3600)
-    return { me: { user, name: s.name, role: s.role, city: s.city, must: s.must_change } }
+    return { me: known(await session(db, token)) }
   }
 
   async function logout(db, c) {
-    if (c.token) await db.query('delete from sessions where token = $1', [sha(c.token)])
+    c.me = await session(db, c.token)
+    if (c.me) {
+      await db.query('delete from sessions where token = $1', [sha(c.token)])
+      await log(db, c, 'in', 'Signed out', own(c))
+    }
     c.cookie = cookie('', 0)
+    return { ok: true }
+  }
+
+  async function everywhere(db, c) {
+    await db.query('delete from sessions where username = $1', [c.me.username])
+    await log(db, c, 'in', 'Signed out of all devices', own(c))
+    c.cookie = cookie('', 0)
+    return { ok: true }
+  }
+
+  async function save(db, c, input) {
+    await db.query('update staff set prefs = prefs || $2::jsonb where username = $1', [c.me.username, JSON.stringify(prefs(input))])
     return { ok: true }
   }
 
@@ -57,13 +71,17 @@ module.exports = ({ fail, guard, count, random, whole }) => {
     if (!await matches(old, s.pass)) { await count(db, c.who, 'login'); throw fail(400, 'That isn’t your current password.') }
     await db.query('update staff set pass = $2, must_change = false where username = $1', [c.me.username, await hash(fresh)])
     await db.query('delete from sessions where username = $1 and token <> $2', [c.me.username, sha(c.token)])
-    await log(db, c, 'adm', c.me.name, 'Changed their password')
+    await log(db, c, 'adm', 'Changed their password', own(c))
     return { ok: true }
   }
 
   const mine = c => c.me.role === 2 ? null : String(c.me.city)
   const FIELDS = 'id::int, stop, platform, issue, answer, riders, status, created_at, seen_at, crew_at, fixed_at'
-  const reports = async (db, c) => (await db.query(`select ${FIELDS} from reports where (status < 3 or fixed_at > now() - interval '1 day') and ($1::text is null or left(stop, 1) = $1) order by id`, [mine(c)])).rows
+  // "I feel unsafe" first, then the highest priority. The page shows them in this order.
+  const reports = async (db, c) => {
+    const { rows } = await db.query(`select ${FIELDS} from reports where (status < 3 or fixed_at > now() - interval '1 day') and ($1::text is null or left(stop, 1) = $1) order by id`, [mine(c)])
+    return { me: known(c.me), reports: rows.map(rate).sort((a, b) => (b.issue === 4) - (a.issue === 4) || b.score - a.score || a.id - b.id) }
+  }
 
   async function move(db, c, { id, from, to }) {
     if (!whole(id, 2 ** 31 - 1) || !whole(from, 3) || !whole(to, 3) || Math.abs(from - to) !== 1) throw fail(400, 'That change is not possible.')
@@ -79,8 +97,8 @@ module.exports = ({ fail, guard, count, random, whole }) => {
       throw e
     }
     if (!r) throw fail(409, 'Someone else just changed this report.')
-    await log(db, c, 'adm', c.me.name, `${ISSUES[r.issue]} at ${r.stop.slice(1)} marked ${STATUS[to]}`)
-    return r
+    await log(db, c, 'adm', `${place(r)} marked ${STATUS[to]}`, { name: c.me.name, city: +r.stop[0] })
+    return rate(r)
   }
 
   async function details(db, c, { id }) {
@@ -91,58 +109,9 @@ module.exports = ({ fail, guard, count, random, whole }) => {
 
   const stops = async (db, c) => Object.fromEntries((await db.query('select stop, code from links where issue is null and ($1::text is null or left(stop, 1) = $1)', [mine(c)])).rows.map(r => [r.stop, r.code]))
 
-  async function office(db) {
-    const all = async q => (await db.query(q)).rows
-    return {
-      people: await all('select username, name, role, city, active from staff order by role desc, name'),
-      log: await all('select kind, name, what, who, near, at from log order by id desc limit 200'),
-      sent: await all('select r.stop, r.issue, t.who, t.near, t.created_at as at from tickets t join reports r on r.id = t.report_id where t.who is not null order by t.created_at desc limit 200'),
-      blocks: (await all('select who from blocks order by at desc')).map(b => b.who)
-    }
-  }
-
-  async function person(db, c, { op, user, name, city, active }) {
-    user = text(user).toLowerCase()
-    if (!/^[a-z0-9._-]{3,30}$/.test(user)) throw fail(400, 'Use 3 to 30 letters or numbers for the username.')
-    if (op === 'add') {
-      name = text(name)
-      if (!name || name.length > 30 || !whole(city, 1)) throw fail(400, 'Enter a name and pick a city.')
-      const pass = newPass()
-      const { rows } = await db.query('insert into staff (username, name, role, city, pass) values ($1, $2, 1, $3, $4) on conflict do nothing returning username', [user, name, city, await hash(pass)])
-      if (!rows.length) throw fail(409, 'Someone already has that username.')
-      await log(db, c, 'adm', c.me.name, `Added ${name}, ${CITY[city]} inspector`)
-      return { user, pass }
-    }
-    const s = (await db.query('select name from staff where username = $1 and role = 1', [user])).rows[0]
-    if (!s) throw fail(404, 'No inspector has that username.')
-    if (op === 'city' && whole(city, 1)) {
-      await db.query('update staff set city = $2 where username = $1', [user, city])
-      await log(db, c, 'adm', c.me.name, `Moved ${s.name} to ${CITY[city]}`)
-    } else if (op === 'active' && typeof active === 'boolean') {
-      await db.query('update staff set active = $2 where username = $1', [user, active])
-      if (!active) await db.query('delete from sessions where username = $1', [user])
-      await log(db, c, 'adm', c.me.name, `Turned ${active ? 'on' : 'off'} ${s.name}’s account`)
-    } else if (op === 'reset') {
-      const pass = newPass()
-      await db.query('update staff set pass = $2, must_change = true where username = $1', [user, await hash(pass)])
-      await db.query('delete from sessions where username = $1', [user])
-      await log(db, c, 'adm', c.me.name, `Gave ${s.name} a new password`)
-      return { user, pass }
-    } else throw fail(400, 'That change is not possible.')
-    return { ok: true }
-  }
-
-  async function block(db, c, { who, on }) {
-    if (!/^[\w-]{22}$/.test(who) || typeof on !== 'boolean') throw fail(400, 'That network can’t be blocked.')
-    await db.query(on ? 'insert into blocks (who) values ($1) on conflict do nothing' : 'delete from blocks where who = $1', [who])
-    await log(db, c, 'adm', c.me.name, `${on ? 'Blocked' : 'Unblocked'} a network`)
-    return { ok: true }
-  }
-
-  return { session, actions: {
-    login: ['POST', login], logout: ['POST', logout], password: ['POST', password, 1],
-    reports: ['GET', reports, 1], move: ['POST', move, 1], details: ['GET', details, 1], stops: ['GET', stops, 1],
-    office: ['GET', office, 2], person: ['POST', person, 2], block: ['POST', block, 2]
+  return { session, known, actions: {
+    login: ['POST', login], logout: ['POST', logout], password: ['POST', password, 1], everywhere: ['POST', everywhere, 1], prefs: ['POST', save, 1],
+    reports: ['GET', reports, 1], move: ['POST', move, 1], details: ['GET', details, 1], stops: ['GET', stops, 1]
   } }
 }
 
@@ -152,4 +121,4 @@ const tidy = async db => {
   await db.query('delete from sessions where expires_at < now()')
   await db.query("update tickets t set note = null, name = null, phone = null, email = null, photo = null from reports r where r.id = t.report_id and r.fixed_at < now() - interval '30 days' and coalesce(t.note, t.name, t.phone, t.email, t.photo) is not null")
 }
-Object.assign(module.exports, { hash, tidy, matches, sha, NOBODY })
+Object.assign(module.exports, { hash, tidy, matches, sha, NOBODY, HOURS })

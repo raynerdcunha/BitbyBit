@@ -18,7 +18,7 @@ A student project for reporting access and safety problems at Edmonton and Calga
 
 ## Main site and demo
 
-The main site is real. Riders report, join, undo, share and look up problems without an account. If they want one, they sign up with a name, email and password, and see their reports on any device. Inspectors (one city each) and the admin sign in with a username, see new reports, mark them seen, sent or fixed, and make QR posters. The admin also adds inspectors, gives out new passwords, reads the logs and blocks networks.
+The main site is real. Riders report, join, undo, share and look up problems without an account. If they want one, they sign up with a name, email and password, and see their reports on any device. Inspectors (one city each) and the admin sign in with a username, see new reports, mark them seen, sent or fixed, and make QR posters. The admin also adds and edits inspectors and riders, gives out new passwords, reads the log and blocks networks. The city switch filters everything that belongs to a city; riders, blocked networks and the admin's own entries belong to both.
 
 `demo.html` and the Claude artifact play the same page with sample people and reports. They never touch the database.
 
@@ -28,11 +28,16 @@ Nobody watches the site all the time, so "I feel unsafe" always says to call 911
 
 - IP addresses are never stored, only a scrambled code and a rough city.
 - Notes, photos and contact details are only shown to signed-in staff, and removed 30 days after the fix.
+- The log says what happened, who did it, and the scrambled network code and rough city. It is never deleted. It never holds an IP address, a password or what someone typed, and "I feel unsafe" is logged without a name or code.
 - All link and report codes are random; only the database knows what they open.
 
 ## Rider accounts
 
-Accounts are optional and separate from staff accounts: other tables, another cookie, another check. We can't send email, so an address is never proven. A report sent before signing in, with the same email, therefore shows only its date and asks "Is it yours?"; the rider needs its report code to add it. "I feel unsafe" reports are never linked to an account. Deleting an account keeps the reports and removes the contact details from them.
+Accounts are optional and separate from staff accounts: other tables, another cookie, another check. We can't send email, so an address is never proven. A report sent before signing in, with the same email, therefore shows only its date and asks "Is it yours?"; the rider needs its report code to add it. "I feel unsafe" reports are never linked to an account. Deleting an account keeps the reports and removes the contact details from them. A rider who forgets the password asks the admin for a new one.
+
+## Signing in
+
+A sign-in lasts 48 hours, for staff and riders. The page asks the server who is signed in every time it loads and keeps no copy of reports, people or the log in the browser. Colour, step-free, Easy view and night belong to the account; without an account they stay on the device, like the report codes. "Sign out of all devices" ends every sign-in of that account.
 
 ## Database
 

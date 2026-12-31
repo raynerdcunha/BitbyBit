@@ -15,6 +15,8 @@ const signIn = async (user, pass, ip) => {
   }
   return as
 }
+const ADMIN = [['GET', 'people'], ['POST', 'person'], ['POST', 'riders'], ['POST', 'member'], ['GET', 'logs'], ['GET', 'nets'], ['POST', 'block']]
+const STAFF = [['GET', 'reports'], ['POST', 'move'], ['GET', 'details'], ['POST', 'password'], ['POST', 'prefs'], ['POST', 'everywhere'], ['GET', 'stops'], ...ADMIN]
 const elevator = { stop: '0Corona', platform: 0, issue: 2, answer: 1 }
 
 before(async () => {
@@ -112,7 +114,7 @@ test('no network address is stored, and tables are closed to the public API', as
 })
 
 test('nobody gets staff pages without signing in', async () => {
-  for (const [m, a] of [['GET', 'reports'], ['POST', 'move'], ['GET', 'details'], ['GET', 'office'], ['POST', 'person'], ['POST', 'block'], ['POST', 'password'], ['GET', 'stops']]) {
+  for (const [m, a] of STAFF) {
     assert.equal((await call(m, a, {}))[0], 401, a)
     assert.equal((await call(m, a, {}, '1.1.1.1', 'made-up'))[0], 401, a)
   }
@@ -127,15 +129,15 @@ test('admin adds an inspector, who only handles their own city', async () => {
   assert.equal(made.user, 'dana')
   assert.equal((await boss('POST', 'person', { op: 'add', user: 'dana', name: 'Other', city: 1 }))[0], 409)
   const dana = await signIn('dana', made.pass, '9.9.9.3')
-  for (const [m, a] of [['GET', 'office'], ['POST', 'person'], ['POST', 'block']]) assert.equal((await dana(m, a, {}))[0], 403, a)
+  for (const [m, a] of ADMIN) assert.equal((await dana(m, a, {}))[0], 403, a)
 
   const [, mine] = await call('POST', 'report', { stop: '0Clareview', platform: 0, issue: 0, answer: 2 }, '9.9.9.4')
   await call('POST', 'report', { stop: '1Chinook', platform: 0, issue: 0, answer: 2 }, '9.9.9.4')
   await call('POST', 'report', { stop: '0Clareview', platform: 0, issue: 4, answer: 2 }, '9.9.9.4')
-  const seen = (await dana('GET', 'reports'))[1]
+  const seen = (await dana('GET', 'reports'))[1].reports
   assert(seen.every(r => r.stop[0] === '0') && seen.some(r => r.issue === 4))
   assert((await dana('GET', 'stops'))[1]['1Chinook'] === undefined)
-  const far = (await boss('GET', 'reports'))[1].find(r => r.stop === '1Chinook')
+  const far = (await boss('GET', 'reports'))[1].reports.find(r => r.stop === '1Chinook')
   assert.equal((await dana('POST', 'move', { id: far.id, from: 0, to: 1 }))[0], 409)
   assert.deepEqual((await dana('GET', 'details', { id: String(far.id) }))[1], [])
 
@@ -155,10 +157,11 @@ test('admin adds an inspector, who only handles their own city', async () => {
   await call('POST', 'report', { stop: '0Clareview', platform: 0, issue: 0, answer: 1 }, '9.9.9.5')
   assert.equal((await dana('POST', 'move', { id: near.id, from: 3, to: 2 }))[0], 409)
 
-  const office = (await boss('GET', 'office'))[1]
-  assert(office.log.some(l => l.name === 'Dana' && l.what === 'Ice or snow at Clareview marked fixed'))
-  assert(office.people.length > 1 && office.people.every(p => !('pass' in p)))
-  const who = office.sent.find(x => x.stop === '1Chinook').who
+  const logs = async (q = {}) => (await boss('GET', 'logs', q))[1].rows
+  assert((await logs()).some(l => l.name === 'Dana' && l.what === 'Ice or snow at Clareview marked fixed' && l.city === 0))
+  const team = (await boss('GET', 'people'))[1]
+  assert(team.length === 1 && !('pass' in team[0]))
+  const { who } = (await logs({ kind: 'rep' })).find(x => x.what === 'New report: Ice or snow at Chinook')
   await boss('POST', 'block', { who, on: true })
   assert.equal((await call('POST', 'report', { stop: '0Stadium', platform: 0, issue: 1, answer: 1 }, '9.9.9.4'))[0], 403)
   assert.equal((await call('POST', 'report', { stop: '0Stadium', platform: 0, issue: 4, answer: 1 }, '9.9.9.4'))[0], 200)
@@ -184,12 +187,11 @@ const rider = async (email, ip) => {
   const token = cookie.match(/rider=([^;]+)/)[1]
   return Object.assign((m, a, i) => call(m, a, i, ip, undefined, token), { token })
 }
-const RIDER = [['GET', 'mine'], ['POST', 'claim'], ['POST', 'profile'], ['POST', 'newpass'], ['POST', 'forget']]
-const STAFF = [['GET', 'reports'], ['POST', 'move'], ['GET', 'details'], ['GET', 'office'], ['POST', 'person'], ['POST', 'block'], ['POST', 'password'], ['GET', 'stops']]
+const RIDER = [['GET', 'mine'], ['POST', 'claim'], ['POST', 'profile'], ['POST', 'newpass'], ['POST', 'forget'], ['POST', 'leaveall'], ['POST', 'myprefs']]
 
 test('rider accounts are closed to everyone else, and open nothing for staff pages', async () => {
   const sam = await rider(' Sam@Mail.example ', '20.0.0.1')
-  assert.deepEqual((await sam('GET', 'mine'))[1].me, { email: 'sam@mail.example', name: 'Sam', phone: null })
+  assert.deepEqual((await sam('GET', 'mine'))[1].me, { role: 0, email: 'sam@mail.example', name: 'Sam', phone: null, must: false, prefs: {}, devices: 1 })
   for (const [m, a] of RIDER) {
     assert.equal((await call(m, a, {}))[0], 401, a)
     assert.equal((await call(m, a, {}, '1.1.1.1', sam.token, 'made-up'))[0], 401, a)
@@ -262,4 +264,163 @@ test('guessing a report code from an account gets stopped', async () => {
   let last
   for (let i = 0; i < 21; i++) last = (await ana('POST', 'claim', { ref, yes: true, code: 'aaaaaaaa' }))[0]
   assert.equal(last, 429)
+})
+
+const boss = ip => signIn('boss', 'a new long password', ip)
+const hire = async (admin, user, city, ip) => {
+  const { pass } = (await admin('POST', 'person', { op: 'add', user, name: user[0].toUpperCase() + user.slice(1), city }))[1]
+  return signIn(user, pass, ip)
+}
+const lines = async (admin, q = {}) => (await admin('GET', 'logs', q))[1].rows
+
+test('the site knows who is signed in from the cookie alone, for 48 hours', async () => {
+  const who = async (token, rider) => (await call('GET', 'me', {}, '30.0.0.1', token, rider))[1].me
+  assert.equal(await who(), null)
+  assert.equal(await who('made-up', 'made-up'), null)
+  const admin = await boss('30.0.0.1'), may = await rider('may@mail.example', '30.0.0.2')
+  assert.deepEqual([(await who(admin.token)).role, (await who(undefined, may.token)).email], [2, 'may@mail.example'])
+  assert.deepEqual([await who(may.token), await who(undefined, admin.token)], [null, null])
+  for (const [t, ip, cookie] of [['sessions', '30.0.0.1', (await call('POST', 'login', { user: 'boss', pass: 'a new long password' }, '30.0.0.1'))[2]], ['rider_sessions', '30.0.0.2', (await call('POST', 'enter', { email: 'may@mail.example', pass: 'practice-only' }, '30.0.0.2'))[2]]]) {
+    assert.match(cookie, /Max-Age=172800$/)
+    const { h } = (await db.query(`select max(expires_at - now()) > interval '47 hours 59 minutes' and max(expires_at - now()) <= interval '48 hours' h from ${t}`)).rows[0]
+    assert.equal(h, true)
+  }
+  await db.query("update rider_sessions set expires_at = now() - interval '1 minute'")
+  assert.equal(await who(undefined, may.token), null)
+  assert.equal((await may('GET', 'mine'))[0], 401)
+})
+
+test('settings are kept on the account, for staff and riders', async () => {
+  const admin = await boss('31.0.0.1'), zoe = await rider('zoe@mail.example', '31.0.0.2')
+  await admin('POST', 'prefs', { th: 2, ez: true, junk: '<b>', sf: 'yes' })
+  await zoe('POST', 'myprefs', { th: 1, sf: true })
+  await zoe('POST', 'myprefs', { nt: true, th: 9 })
+  const again = (await call('POST', 'enter', { email: 'zoe@mail.example', pass: 'practice-only' }, '31.0.0.3'))[1].me
+  assert.deepEqual(again.prefs, { th: 1, sf: true, nt: true })
+  assert.deepEqual((await admin('GET', 'reports'))[1].me.prefs, { th: 2, ez: true })
+  const pre = (await call('POST', 'join', { email: 'pre@mail.example', pass: 'practice-only', name: 'Pre', prefs: { th: 3, x: 1 } }, '31.0.0.4'))[1].me
+  assert.deepEqual(pre.prefs, { th: 3 })
+})
+
+test('the server works out the priority and the order', async () => {
+  const send = (stop, issue, answer, n = 1) => Promise.all(Array.from({ length: n }, (_, i) => call('POST', 'report', { stop, platform: 0, issue, answer }, '32.0.0.' + i)))
+  await send('0Belvedere', 0, 0)
+  await send('0Belvedere', 1, 2, 4)
+  await send('0Belvedere', 4, 0)
+  const admin = await boss('32.0.1.1'), all = (await admin('GET', 'reports'))[1].reports, here = all.filter(r => r.stop === '0Belvedere')
+  assert.deepEqual(here.map(r => [r.issue, r.score, r.hot]), [[4, 22, false], [1, 73, true], [0, 22, false]])
+  assert(all.findIndex(r => r.issue !== 4) > all.findLastIndex(r => r.issue === 4))
+  assert.equal((await call('GET', 'open'))[1].find(r => r.stop === '0Belvedere' && r.issue === 1).score, 73)
+})
+
+test('admin edits people, and nobody else can', async () => {
+  const admin = await boss('33.0.0.1'), ivy = await hire(admin, 'ivy', 0, '33.0.0.2'), una = await rider('una@mail.example', '33.0.0.3')
+  const sent = (await una('POST', 'report', { stop: '1Heritage', platform: 0, issue: 0, answer: 1 }))[1].ticket
+  await una('POST', 'report', { stop: '1Heritage', platform: 0, issue: 4, answer: 1 })
+  for (const as of [ivy, una]) for (const [m, a] of ADMIN) assert([401, 403].includes((await as(m, a, { op: 'reset', user: 'boss', id: 1 }))[0]), a)
+
+  const change = x => admin('POST', 'person', { op: 'save', user: 'ivy', name: 'Ivy', to: 'ivy', city: 0, ...x })
+  assert.equal((await change({ to: 'boss' }))[0], 409)
+  assert.equal((await change({ to: 'a b' }))[0], 400)
+  assert.equal((await change({ name: '' }))[0], 400)
+  assert.equal((await change({ city: 1 }))[0], 200)
+  assert.equal((await ivy('GET', 'reports'))[1].me.city, 1)
+  assert.equal((await change({ to: 'ivy.b', city: 1 }))[0], 200)
+  assert.equal((await ivy('GET', 'reports'))[0], 401)
+  assert.equal((await call('POST', 'login', { user: 'ivy.b', pass: 'a new long password' }, '33.0.0.4'))[0], 200)
+
+  const find = async q => (await admin('POST', 'riders', { q }))[1].rows, [u] = await find('UNA@')
+  assert.deepEqual([u.name, u.reports, u.devices, 'pass' in u], ['Sam', 1, 1, false])
+  assert.equal((await find('%')).length, 0)
+  await rider('other@mail.example', '33.0.0.5')
+  await call('POST', 'add', { code: (await call('POST', 'report', { stop: '1Heritage', platform: 0, issue: 1, answer: 1 }, '33.0.0.6'))[1].ticket, email: 'new@mail.example', note: 'Secret spot' }, '33.0.0.6')
+  const edit = x => admin('POST', 'member', { op: 'save', id: u.id, name: 'Una', email: 'una@mail.example', phone: '', ...x })
+  assert.equal((await edit({ email: 'other@mail.example' }))[0], 409)
+  assert.equal((await edit({ email: 'nope' }))[0], 400)
+  assert.equal((await edit({ email: 'new@mail.example', phone: '780 555 0100' }))[0], 200)
+  assert.equal((await una('GET', 'mine'))[0], 401)
+  const back = (await call('POST', 'enter', { email: 'new@mail.example', pass: 'practice-only' }, '33.0.0.3'))[2].match(/rider=([^;]+)/)[1]
+  const now = (await call('GET', 'mine', {}, '33.0.0.3', undefined, back))[1]
+  assert.deepEqual([now.reports.map(r => r.code), now.claims.map(q => Object.keys(q).join())], [[sent], ['ref,created_at']])
+
+  const { pass } = (await admin('POST', 'member', { op: 'reset', id: u.id }))[1]
+  assert.equal((await call('GET', 'mine', {}, '33.0.0.3', undefined, back))[0], 401)
+  const [, fresh, cookie] = await call('POST', 'enter', { email: 'new@mail.example', pass }, '33.0.0.3'), t = cookie.match(/rider=([^;]+)/)[1]
+  assert.equal(fresh.me.must, true)
+  assert.equal((await call('GET', 'mine', {}, '33.0.0.3', undefined, t))[0], 403)
+  assert.equal((await call('POST', 'newpass', { old: pass, fresh: 'practice-only-3' }, '33.0.0.3', undefined, t))[0], 200)
+  await admin('POST', 'member', { op: 'active', id: u.id, active: false })
+  assert.equal((await call('GET', 'mine', {}, '33.0.0.3', undefined, t))[0], 401)
+  assert.equal((await call('POST', 'enter', { email: 'new@mail.example', pass: 'practice-only-3' }, '33.0.0.3'))[0], 403)
+
+  const all = JSON.stringify(await lines(admin))
+  assert(all.includes('Changed a rider’s name, email and phone: Una') && all.includes('Changed Ivy’s username') && all.includes('Moved Ivy to Calgary'))
+  for (const x of ['new@mail', 'una@mail', '0100', 'ivy.b', pass]) assert(!all.includes(x), x)
+})
+
+test('signing out of all devices ends that person’s sign-ins and nobody else’s', async () => {
+  const admin = await boss('34.0.0.1'), abe = await hire(admin, 'abe', 0, '34.0.0.2'), abe2 = await signIn('abe', 'a new long password', '34.0.0.3'), liv = await hire(admin, 'liv', 0, '34.0.0.4')
+  const gil = await rider('gil@mail.example', '34.0.0.5'), ned = await rider('ned@mail.example', '34.0.0.6')
+  const gil2 = (await call('POST', 'enter', { email: 'gil@mail.example', pass: 'practice-only' }, '34.0.0.7'))[2].match(/rider=([^;]+)/)[1]
+  const ok = async () => [(await abe('GET', 'reports'))[0], (await abe2('GET', 'reports'))[0], (await liv('GET', 'reports'))[0], (await gil('GET', 'mine'))[0], (await call('GET', 'mine', {}, '34.0.0.7', undefined, gil2))[0], (await ned('GET', 'mine'))[0]]
+  assert.equal((await abe('GET', 'reports'))[1].me.devices, 2)
+  assert.equal((await gil('GET', 'mine'))[1].me.devices, 2)
+  const [, , cookie] = await abe('POST', 'everywhere')
+  assert.match(cookie, /^staff=;.*Max-Age=0$/)
+  assert.deepEqual(await ok(), [401, 401, 200, 200, 200, 200])
+  await gil('POST', 'leaveall')
+  assert.deepEqual(await ok(), [401, 401, 200, 401, 401, 200])
+  assert.equal((await liv('POST', 'person', { op: 'out', user: 'abe' }))[0], 403)
+  await admin('POST', 'person', { op: 'out', user: 'liv' })
+  await admin('POST', 'member', { op: 'out', id: (await admin('POST', 'riders', { q: 'ned@' }))[1].rows[0].id })
+  assert.deepEqual(await ok(), [401, 401, 401, 401, 401, 401])
+  assert.equal((await call('POST', 'login', { user: 'liv', pass: 'a new long password' }, '34.0.0.4'))[0], 200)
+  const said = (await lines(admin, { kind: 'in' })).map(l => l.name + ': ' + l.what)
+  for (const x of ['Abe: Signed out of all devices', 'Sam: Signed out of all devices', 'Boss: Signed Liv out of all devices', 'Boss: Signed a rider out of all devices: Sam']) assert(said.includes(x), x)
+})
+
+test('the log tells what happened, who and where, by city, and keeps going', async () => {
+  const admin = await boss('35.0.0.1'), kit = await hire(admin, 'kit', 1, '35.0.0.2'), eli = await rider('eli@mail.example', '35.0.0.3')
+  const { ticket } = (await eli('POST', 'report', { stop: '1Sunalta', platform: 0, issue: 3, answer: 1 }))[1]
+  await call('POST', 'report', { stop: '1Sunalta', platform: 0, issue: 3, answer: 1 }, '35.0.0.4')
+  await eli('POST', 'add', { code: ticket, note: 'x' })
+  await eli('POST', 'report', { stop: '1Sunalta', platform: 0, issue: 4, answer: 1 })
+  await call('POST', 'login', { user: 'secret-typo', pass: 'hunter22' }, '35.0.0.4')
+  await call('POST', 'enter', { email: 'typed@mail.example', pass: 'hunter22' }, '35.0.0.4')
+  await call('POST', 'enter', { email: 'eli@mail.example', pass: 'hunter22' }, '35.0.0.4')
+  const id = (await kit('GET', 'reports'))[1].reports.find(r => r.stop === '1Sunalta' && r.issue === 3).id
+  await kit('POST', 'move', { id, from: 0, to: 1 })
+  await kit('POST', 'logout')
+
+  const cal = await lines(admin, { city: '1' }), edm = await lines(admin, { city: '0' }), at = w => cal.find(l => l.what.includes(w))
+  assert(cal.every(l => l.city !== 0) && edm.every(l => l.city !== 1))
+  assert(!edm.some(l => l.what.includes('Sunalta') || l.name === 'Kit'))
+  const made = at('New report: Lights out at Sunalta')
+  assert.deepEqual([made.name, made.code, made.near, made.city], ['Sam', ticket, 'Edmonton', 1])
+  assert.deepEqual([at('Joined a report: Lights out').name, at('Added details').code, at('Lights out at Sunalta marked seen').name], ['Rider without an account', ticket, 'Kit'])
+  const unsafe = at('I feel unsafe at Sunalta')
+  assert.deepEqual([unsafe.name, unsafe.code, unsafe.who], ['Rider', null, made.who])
+  assert.deepEqual(cal.filter(l => l.what === 'Wrong password').slice(0, 3).map(l => [l.name, l.city]), [['Sam', null], ['Unknown account', null], ['Unknown account', null]])
+  assert(['Signed in', 'Signed out'].every(w => cal.some(l => l.what === w && l.name === 'Kit')))
+  assert(!/hunter22|secret-typo|typed@|35\.0\.0/.test(JSON.stringify((await db.query('select * from log')).rows)))
+  const net = (await admin('GET', 'logs', { who: made.who, kind: 'adm', city: '0' }))[1]
+  assert(net.reports === 2 && !net.blocked && net.rows.length > 3 && net.rows.every(l => l.who === made.who))
+
+  await eli('POST', 'forget')
+  assert.equal((await lines(admin, { city: '1' })).find(l => l.id === made.id).name, 'Deleted account')
+  await db.query("insert into log (kind, name, what, who, at) select 'in', 'Old', 'Signed in', 'x', now() - n * interval '30 days' from generate_series(1, 130) n")
+  await setup(db)
+  let before, n = 0, page
+  const ids = new Set()
+  do { page = (await admin('GET', 'logs', before ? { before: String(before) } : {}))[1]; page.rows.forEach(l => ids.add(l.id)); before = page.rows.at(-1).id; n++ } while (page.more)
+  assert.deepEqual([ids.size, n], [(await db.query('select count(*)::int n from log')).rows[0].n, Math.ceil(ids.size / 50)])
+})
+
+test('a server problem never shows paths, SQL or code', async () => {
+  const keep = console.error, broken = { query: async () => { throw Object.assign(new Error('relation "staff" does not exist at C:\\site\\api\\_core.js:12'), { code: '42P01' }) } }
+  console.error = () => {}
+  try {
+    for (const [m, a, i] of [['GET', 'open', {}], ['POST', 'login', { user: 'boss', pass: 'x' }], ['POST', 'report', elevator], ['GET', 'me', {}], ['GET', 'reports', {}]])
+      assert.deepEqual((await run(broken, m, a, i, { ip: '1.1.1.1', near: '', token: 't', rider: 't' }, 's')).slice(0, 2), [500, { error: 'Something went wrong. Try again.' }], a)
+  } finally { console.error = keep }
 })

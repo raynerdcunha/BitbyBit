@@ -100,3 +100,17 @@ alter table tickets add column if not exists ref uuid not null default gen_rando
   add column if not exists refused bigint references riders (id) on delete set null;
 alter table riders enable row level security;
 alter table rider_sessions enable row level security;
+
+-- Settings that follow a person to any device, and accounts the admin can turn off or give a new password.
+alter table staff add column if not exists prefs jsonb not null default '{}';
+alter table riders add column if not exists prefs jsonb not null default '{}', add column if not exists active boolean not null default true,
+  add column if not exists must_change boolean not null default false;
+
+-- The log keeps everything. No city means it belongs to both. rider is who did it, or who the admin changed when name is set.
+alter table log add column if not exists city smallint, add column if not exists code text, add column if not exists rider bigint references riders (id) on delete set null;
+create index if not exists log_recent on log (at desc, id desc);
+insert into log (kind, name, what, who, near, at, city, code, rider)
+  select 'rep', case when issue = 4 then 'Rider' when t.rider is null then 'Rider without an account' else '' end,
+    'Report: ' || (array['Ice or snow', 'Blocked path', 'Broken elevator', 'Lights out', 'I feel unsafe', 'Ticket machine', 'Vandalism'])[issue + 1] || ' at ' || substr(stop, 2),
+    t.who, t.near, t.created_at, left(stop, 1)::smallint, case when issue <> 4 then t.code end, case when issue <> 4 then t.rider end
+  from tickets t join reports r on r.id = t.report_id where t.who is not null and not exists (select 1 from log where kind = 'rep');
