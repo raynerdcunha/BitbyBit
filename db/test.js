@@ -100,6 +100,9 @@ test('guessing codes and spamming get stopped, but not for others', async () => 
   for (let i = 0; i < 21; i++) last = (await call('POST', 'ticket', { code: 'aaaaaaa' + i % 10 }, '5.5.5.5'))[0]
   assert.equal(last, 429)
   assert.equal((await call('GET', 'go', { code: 'aaaaaaaa' }, '6.6.6.6'))[0], 404)
+  const { code } = (await db.query('select code from links limit 1')).rows[0]
+  assert.equal((await call('GET', 'go', { code: 'aaaaaaaa' }, '5.5.5.5'))[0], 429)
+  assert.equal((await call('GET', 'go', { code }, '5.5.5.5'))[0], 200)
   for (let i = 0; i < 11; i++) last = (await call('POST', 'login', { user: 'boss', pass: 'guess' + i }, '7.7.7.8'))[0]
   assert.equal(last, 429)
   for (let i = 0; i < 11; i++) last = (await call('POST', 'report', elevator, '7.7.7.7'))[0]

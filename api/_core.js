@@ -44,10 +44,10 @@ const busy = async (db, who, what) =>
 const count = (db, who, what) => db.query('insert into hits (who, what) values ($1, $2)', [who, what])
 const guard = async (db, who, what) => { if (await busy(db, who, what)) throw fail(429, 'Too many tries. Wait ten minutes.') }
 
+// Looks before counting tries, so wrong codes from a shared network never block a good poster.
 async function go(db, { who }, { code }) {
-  await guard(db, who, 'miss')
   const c = clean(code), r = c.length === 8 && (await db.query('select stop, platform, issue from links where code = $1', [c])).rows[0]
-  if (!r) { await count(db, who, 'miss'); throw fail(404, 'No stop has that code.') }
+  if (!r) { await guard(db, who, 'miss'); await count(db, who, 'miss'); throw fail(404, 'No stop has that code.') }
   return r
 }
 
