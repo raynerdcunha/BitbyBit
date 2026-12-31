@@ -20,7 +20,7 @@ const $=s=>document.querySelector(s),f=$('#f');let run=0,paused=false
 const D=()=>f.contentDocument,pg=()=>D().querySelector('.pg:not(.gh)')
 async function play(){
 const me=++run;paused=false;$('#pause').hidden=false;$('#pause').textContent='Pause';$('#go').textContent='Start again'
-const w=async ms=>{for(let t=0;t<ms||paused;){await new Promise(r=>setTimeout(r,100));if(me!==run)throw 'stopped';if(!paused)t+=100}}
+const w=async ms=>{for(let t=0,l=performance.now();t<ms||paused;){await new Promise(r=>setTimeout(r,100));if(me!==run)throw 'stopped';const n=performance.now();if(!paused)t+=n-l;l=n}}
 const say=async(who,text,ms=3200)=>{$('#who').textContent=who;$('#cap').textContent=text;await w(ms)}
 const find=async get=>{for(let i=0;i<50;i++){const e=get();if(e)return e;await w(100)}throw Error('Could not find a button')}
 const point=async get=>{const e=await find(get);e.scrollIntoView({block:'nearest'});await w(300);const r=e.getBoundingClientRect(),o=D().createElement('div');o.style.cssText=`position:fixed;z-index:99;pointer-events:none;box-sizing:border-box;left:${r.left-7}px;top:${r.top-7}px;width:${r.width+14}px;height:${r.height+14}px;border:5px solid #d0021b;border-radius:18px`;(D().querySelector('dialog[open]')||D().body).append(o);try{await w(1300)}finally{o.remove()}return e}
