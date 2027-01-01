@@ -541,6 +541,9 @@ test('a share link shows progress, and others can follow it without the report c
   assert.equal(a.linked, true)
   assert.equal(a.follow, b.follow)
   assert.deepEqual((await kim('GET', 'mine'))[1].follows.map(x => [x.code, x.status]), [[a.follow, 2]])
+  const [, too] = await kim('POST', 'report', spot)
+  await kim('POST', 'undo', { code: too.ticket })
+  assert.deepEqual((await kim('GET', 'mine'))[1].follows.map(x => x.code), [a.follow])
   await kim('POST', 'unfollow', { code: a.follow })
   assert.equal((await kim('GET', 'mine'))[1].follows.length, 0)
 
