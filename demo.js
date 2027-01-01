@@ -98,14 +98,28 @@ window.DEMO = (() => {
   const riderRow = r => ({ id: r.id, name: r.name, email: r.email, phone: r.phone, active: r.active, devices: r.devices, reports: tickets.filter(t => t.rider === r && t.report.issue !== 4).length })
   const nets = () => Object.values(tickets.reduce((o, t) => { (o[t.who] ||= { who: t.who, reports: 0, near: t.near }).reports++; return o }, {}))
 
+  const follows = [], shared = r => ({ ...rate(r), ...dates(r), share: shareOf(r) })
+  const followOf = c => follows.find(f => f.code === tidy(c) && reports.includes(f.report)) || fail(404, 'You don’t follow that any more.')
+
   // The third value in api/ is who may call it: 1 staff, 2 admin, 'rider' a signed-in rider.
   const ACTIONS = {
     me: [() => ({ me: card(me) })],
     go: [d => {
-      for (const stop of Object.keys(__t.ST)) for (const platform of [0, 1]) for (const issue of [null, 0, 1, 2, 3, 5, 6]) if (linkOf(stop, platform, issue) === d.code) return { stop, platform, issue }
+      for (const stop of Object.keys(__t.ST)) for (const platform of [0, 1]) for (const issue of [null, 0, 1, 2, 3, 5, 6]) if (linkOf(stop, platform, issue) === d.code) {
+        const r = issue !== null && reports.findLast(r => shareOf(r) === d.code)
+        return { stop, platform, issue, ...(r ? { now: shared(r) } : {}) }
+      }
       fail(404, 'No stop has that code.')
     }],
-    open: [() => reports.filter(r => r.status < 3 && r.issue !== 4).map(rate)],
+    open: [() => reports.filter(r => r.status < 3 && r.issue !== 4).map(shared)],
+    follow: [d => {
+      const report = reports.findLast(r => r.status < 3 && shareOf(r) === d.code) || fail(404, 'That problem isn’t open any more.'), rider = me && !me.role ? me : null
+      const f = rider && follows.find(f => f.report === report && f.rider === rider) || { code: code(), report, rider }
+      if (!follows.includes(f)) follows.push(f)
+      return { follow: f.code, linked: !!rider }
+    }],
+    followed: [d => shared(followOf(d.code).report)],
+    unfollow: [d => { const i = follows.findIndex(f => f.code === tidy(d.code)); if (i >= 0) follows.splice(i, 1); return { ok: true } }],
     ticket: [d => { const t = ticketOf(d.code); return { ...rate(t.report), ...dates(t.report), share: shareOf(t.report), added: !!t.added, ref: t.ref } }],
     report: [d => {
       if (d.issue !== 4 && blocks.includes(HERE)) fail(403, 'Reports from this network are paused. You can still send “I feel unsafe”.')
@@ -151,7 +165,8 @@ window.DEMO = (() => {
     mine: [() => ({
       me: card(me),
       reports: tickets.filter(t => t.rider === me).reverse().map(t => ({ ...rate(t.report), ...dates(t.report), created_at: t.created_at, share: shareOf(t.report), added: !!t.added, code: t.code })),
-      claims: tickets.filter(t => !t.rider && t.refused !== me && t.report.issue !== 4 && t.added?.email?.toLowerCase() === me.email).map(t => ({ ref: t.ref, created_at: t.created_at }))
+      claims: tickets.filter(t => !t.rider && t.refused !== me && t.report.issue !== 4 && t.added?.email?.toLowerCase() === me.email).map(t => ({ ref: t.ref, created_at: t.created_at })),
+      follows: follows.filter(f => f.rider === me && reports.includes(f.report)).reverse().map(f => ({ ...shared(f.report), code: f.code }))
     }), 'rider'],
     claim: [d => {
       const t = tickets.find(t => t.ref === d.ref && !t.rider)

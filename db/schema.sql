@@ -117,3 +117,13 @@ insert into log (kind, name, what, who, near, at, city, code, rider)
 
 -- Who on staff has a report. Empty means it waits in the pool. Set while the report is still new means assigned, not accepted yet.
 alter table reports add column if not exists owner text references staff (username) on update cascade on delete set null;
+
+-- Riders following a report someone else sent. The code is the follower's own and only shows progress.
+create table if not exists follows (
+  code text primary key,
+  report_id bigint not null references reports (id) on delete cascade,
+  rider bigint references riders (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists follow_once on follows (report_id, rider) where rider is not null;
+alter table follows enable row level security;

@@ -20,7 +20,7 @@ A student project for reporting access and safety problems at Edmonton and Calga
 
 ## Main site and demo
 
-The main site is real. Riders report, join, undo, share and look up problems without an account. If they want one, they sign up with a name, email and password, and see their reports on any device. Inspectors (one city each) and the admin sign in with a username, see new reports in order of priority, and make QR posters.
+The main site is real. Riders report, join, undo, share and look up problems without an account. A shared link or QR code opens that problem with its progress, and anyone can follow it from their own device.  If they want one, they sign up with a name, email and password, and see their reports on any device. Inspectors (one city each) and the admin sign in with a username, see new reports in order of priority, and make QR posters.
 
 A new report waits in a pool for its city. An inspector presses "I'll take it", or the admin assigns it to someone, who then accepts it. After that only that person and the admin can send a crew, mark it fixed or give it back. Staff always see who has a report; riders never do. When an inspector is turned off or moved to the other city, their open reports go back to the pool.
 

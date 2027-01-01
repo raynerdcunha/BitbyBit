@@ -38,7 +38,7 @@ const log = (db, c, kind, what, { name = '', rider = null, city = null, code = n
 // "I feel unsafe" is logged without a name, an account or a code.
 const noted = (db, c, what, r) => log(db, c, 'rep', `${what}: ${place(r)}`, { city: +r.stop[0], ...(r.issue === 4 ? { name: 'Rider' } : { code: r.code, rider: r.rider, name: r.rider ? '' : 'Rider without an account' }) })
 
-const LIMITS = { report: 10, unsafe: 30, miss: 20, add: 20, login: 10, name: 30, join: 5 }
+const LIMITS = { report: 10, unsafe: 30, miss: 20, add: 20, follow: 30, login: 10, name: 30, join: 5 }
 // by is a name, a network, or a whole request. A request counts per device, and its network gets ten times as much: a shared Wi-Fi keeps working and spam still stops.
 const keys = by => typeof by === 'string' ? [by, null] : [by.dev, by.who]
 const count = (db, by, what) => db.query('insert into hits (who, what) select k, $2 from unnest($1::text[]) k', [keys(by).filter(Boolean), what])
@@ -47,11 +47,36 @@ const guard = async (db, by, what) => {
   if (one >= LIMITS[what] || net >= 10 * LIMITS[what]) throw fail(429, 'Too many tries. Wait ten minutes.')
 }
 
+// What anyone with a share link may see of a report: its progress, never who sent it or their code.
+const SHARED = 'select r.stop, r.platform, r.issue, r.answer, r.riders, r.status, r.created_at, r.seen_at, r.crew_at, r.fixed_at, l.code share from reports r join links l on (l.stop, l.platform, l.issue) = (r.stop, r.platform, r.issue) and r.issue <> 4'
+
 // Looks before counting tries, so wrong codes from a shared network never block a good poster.
 async function go(db, by, { code }) {
   const c = clean(code), r = c.length === 8 && (await db.query('select stop, platform, issue from links where code = $1', [c])).rows[0]
   if (!r) { await guard(db, by, 'miss'); await count(db, by, 'miss'); throw fail(404, 'No stop has that code.') }
-  return r
+  const now = r.issue !== null && (await db.query(`${SHARED} where l.code = $1 and (r.status < 3 or r.fixed_at > now() - interval '2 days') order by r.id desc limit 1`, [c])).rows[0]
+  return now ? { ...r, now: rate(now) } : r
+}
+
+async function follow(db, c, { code }) {
+  await guard(db, c, 'follow')
+  await count(db, c, 'follow')
+  const me = await riders.session(db, c.rider)
+  const f = (await db.query(`insert into follows (code, report_id, rider) select $1, r.id, $3::bigint from reports r join links l on (l.stop, l.platform, l.issue) = (r.stop, r.platform, r.issue)
+    where l.code = $2 and r.issue <> 4 and r.status < 3 on conflict (report_id, rider) where rider is not null do update set rider = excluded.rider returning code`, [random(), clean(code), me ? me.id : null])).rows[0]
+  if (!f) throw fail(404, 'That problem isn’t open any more.')
+  return { follow: f.code, linked: !!me }
+}
+async function followed(db, by, { code }) {
+  await guard(db, by, 'miss')
+  const r = (await db.query(`${SHARED} join follows f on f.report_id = r.id where f.code = $1`, [clean(code)])).rows[0]
+  if (!r) { await count(db, by, 'miss'); throw fail(404, 'You don’t follow that any more.') }
+  return rate(r)
+}
+async function unfollow(db, by, { code }) {
+  await guard(db, by, 'miss')
+  if (!(await db.query('delete from follows where code = $1 returning 1', [clean(code)])).rows.length) await count(db, by, 'miss')
+  return { ok: true }
 }
 
 async function ticket(db, by, { code }) {
@@ -117,9 +142,9 @@ async function add(db, c, input) {
   return { ok: true }
 }
 
-const open = async db => (await db.query('select stop, platform, issue, answer, riders, status from reports where status < 3 and issue <> 4 order by id')).rows.map(rate)
+const open = async db => (await db.query(SHARED + ' where r.status < 3 order by r.id')).rows.map(rate)
 
-const kit = { fail, guard, count, random, whole, clean, ticketText, text, mail, named, phoned, prefs, place, rate, log }
+const kit = { SHARED, fail, guard, count, random, whole, clean, ticketText, text, mail, named, phoned, prefs, place, rate, log }
 const staff = require('./_staff')(kit), riders = require('./_riders')(kit)
 // Who is signed in on this device, from the cookies alone.
 async function me(db, c) {
@@ -128,7 +153,7 @@ async function me(db, c) {
   const s = await staff.session(db, token), r = !s && await riders.session(db, rider)
   return { me: s ? staff.known(s) : r ? riders.known(r) : null }
 }
-const ACTIONS = { go: ['GET', go], ticket: ['POST', ticket], report: ['POST', report], undo: ['POST', undo], add: ['POST', add], open: ['GET', open], me: ['GET', me], ...staff.actions, ...require('./_admin')(kit), ...riders.actions }
+const ACTIONS = { go: ['GET', go], ticket: ['POST', ticket], report: ['POST', report], undo: ['POST', undo], add: ['POST', add], follow: ['POST', follow], followed: ['POST', followed], unfollow: ['POST', unfollow], open: ['GET', open], me: ['GET', me], ...staff.actions, ...require('./_admin')(kit), ...riders.actions }
 
 async function run(db, method, action, input, { ip, near, token, rider, device }, secret) {
   const a = Object.hasOwn(ACTIONS, action) && ACTIONS[action]

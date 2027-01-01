@@ -520,6 +520,42 @@ test('a report has one owner, who alone moves it on', async () => {
   for (const x of [name + ': Took Ice or snow at Southgate', name + ': Put Ice or snow at Southgate back in the pool', 'Boss: Assigned Blocked path at Southgate to Ann', 'Boss: Took Blocked path at Southgate over from Ann', 'Boss: 3 open reports from Ann went back to the pool']) assert(said.includes(x), x)
 })
 
+test('a share link shows progress, and others can follow it without the report code', async () => {
+  const ip = '42.0.0.1', spot = { stop: '1Chinook', platform: 0, issue: 2, answer: 2 }
+  const sent = (await call('POST', 'report', spot, ip))[1], code = sent.share, mine = sent.ticket.replace('-', '').toLowerCase()
+  const now = (await call('GET', 'go', { code }, ip))[1].now
+  assert.equal(now.status, 0)
+  assert.equal(now.riders, 1)
+  const [, f] = await call('POST', 'follow', { code }, '42.0.0.2')
+  assert.equal(f.linked, false)
+  assert.notEqual(f.follow, mine)
+  await db.query("update reports set status = 2, crew_at = now() where stop = '1Chinook' and issue = 2", [])
+  const seen = (await call('POST', 'followed', { code: f.follow }, '42.0.0.2'))[1]
+  assert.equal(seen.status, 2)
+  assert.equal(seen.riders, 1)
+  for (const x of [now, f, seen]) assert.ok(!JSON.stringify(x).toLowerCase().includes(mine))
+  for (const a of ['undo', 'add', 'ticket']) assert.equal((await call('POST', a, { code: f.follow }, '42.0.0.2'))[0], 404)
+
+  const kim = await rider('follower@mail.example', '42.0.0.3')
+  const [, a] = await kim('POST', 'follow', { code }), [, b] = await kim('POST', 'follow', { code })
+  assert.equal(a.linked, true)
+  assert.equal(a.follow, b.follow)
+  assert.deepEqual((await kim('GET', 'mine'))[1].follows.map(x => [x.code, x.status]), [[a.follow, 2]])
+  await kim('POST', 'unfollow', { code: a.follow })
+  assert.equal((await kim('GET', 'mine'))[1].follows.length, 0)
+
+  await db.query("update reports set status = 3, fixed_at = now() where stop = '1Chinook' and issue = 2", [])
+  assert.equal((await call('GET', 'go', { code }, ip))[1].now.status, 3)
+  assert.equal((await call('POST', 'follow', { code }, ip))[0], 404)
+  await db.query("update reports set fixed_at = now() - interval '3 days' where stop = '1Chinook' and issue = 2", [])
+  assert.equal((await call('GET', 'go', { code }, ip))[1].now, undefined)
+  const unsafe = (await db.query("select code from links where stop = '1Chinook' and issue = 4", [])).rows[0]
+  await call('POST', 'report', { ...spot, issue: 4 }, ip)
+  if (unsafe) {
+    assert.equal((await call('GET', 'go', { code: unsafe.code }, ip))[1].now, undefined)
+    assert.equal((await call('POST', 'follow', { code: unsafe.code }, ip))[0], 404)
+  }
+})
 test('the demo answers every call the real server answers, in the same shape', async () => {
   const window = {}
   new Function('window', require('fs').readFileSync(__dirname + '/../demo.js', 'utf8'))(window)
@@ -534,6 +570,10 @@ test('the demo answers every call the real server answers, in the same shape', a
   same((await DEMO.api('mine')).reports, (await rae('GET', 'mine'))[1].reports, 'mine')
   same((await DEMO.api('me')).me, (await rae('GET', 'me'))[1].me, 'rider')
   same(await DEMO.api('open'), (await call('GET', 'open'))[1], 'open')
+  const x = await DEMO.api('follow', { code: a.share }), y = (await rae('POST', 'follow', { code: b.share }))[1]
+  same(x, y, 'follow')
+  same(await DEMO.api('followed', { code: x.follow }), (await call('POST', 'followed', { code: y.follow }))[1], 'followed')
+  same((await DEMO.api('mine')).follows, (await rae('GET', 'mine'))[1].follows, 'follows')
   await DEMO.api('leave', {})
   await assert.rejects(DEMO.api('reports'), { status: 401 })
   await DEMO.api('login', { user: 'dana', pass: DEMO.pass })

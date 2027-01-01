@@ -5,7 +5,7 @@ const { hash, matches, sha, NOBODY, HOURS } = require('./_staff')
 const cookie = (t, age) => `rider=${t}; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`
 const REF = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
-module.exports = ({ fail, guard, count, clean, ticketText, text, mail, named, phoned, log, place, rate, prefs }) => {
+module.exports = ({ SHARED, fail, guard, count, clean, ticketText, text, mail, named, phoned, log, place, rate, prefs }) => {
   const session = async (db, token) => token && (await db.query('select id::int, email, name, phone, must_change, prefs, (select count(*)::int from rider_sessions x where x.rider = riders.id and expires_at > now()) devices from rider_sessions join riders on riders.id = rider where token = $1 and expires_at > now() and active', [sha(token)])).rows[0]
   const known = r => ({ role: 0, email: r.email, name: r.name, phone: r.phone, must: r.must_change, prefs: r.prefs, devices: r.devices })
 
@@ -79,7 +79,8 @@ module.exports = ({ fail, guard, count, clean, ticketText, text, mail, named, ph
       from tickets t join reports r on r.id = t.report_id left join links l on (l.stop, l.platform, l.issue) = (r.stop, r.platform, r.issue)
       where t.rider = $1 and r.issue <> 4 order by t.created_at desc limit 100`, [me.id])
     const claims = (await db.query('select t.ref, t.created_at from tickets t join reports r on r.id = t.report_id where lower(t.email) = $1 and t.rider is null and t.refused is distinct from $2 and r.issue <> 4 order by t.created_at desc limit 20', [me.email, me.id])).rows
-    return { me: known(me), reports: rows.map(r => ({ ...rate(r), code: ticketText(r.code) })), claims }
+    const follows = (await db.query(`select s.*, f.code from follows f join lateral (${SHARED} where r.id = f.report_id) s on true where f.rider = $1 order by f.created_at desc limit 100`, [me.id])).rows
+    return { me: known(me), reports: rows.map(r => ({ ...rate(r), code: ticketText(r.code) })), claims, follows: follows.map(rate) }
   }
 
   async function claim(db, c, { ref, yes, code }) {
